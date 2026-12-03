@@ -497,7 +497,16 @@ export default function SiteMapScreen({ route, navigation }: Props) {
   function handleAddLevel(name: string) {
     if (!property || !name.trim()) return;
     const raw = currentRawSketch();
-    const newLevel: RawLevel = { id: generateId(), name: name.trim(), sortOrder: raw.levels.length, lines: [], labels: [], annotations: [] };
+    const newLevel: RawLevel = {
+      id: generateId(),
+      name: name.trim(),
+      sortOrder: raw.levels.length,
+      lines: [],
+      labels: [],
+      annotations: [],
+      // A new level follows the property's measurements switch.
+      ...(grid.showLengths ? { grid: { ...resolveGrid(null), showLengths: true, updatedAt: Date.now() } } : {}),
+    };
     commitSketch({ levels: [...raw.levels, newLevel] });
     setAddingLevel(false);
     setNewLevelName("");
@@ -904,8 +913,14 @@ export default function SiteMapScreen({ route, navigation }: Props) {
     setFeetText(String(Number((cell * feetPerUnit).toFixed(3))));
   }
 
+  // One switch for the whole property: every level shows its wall measurements, or none
+  // does (a termite job needs them; most jobs don't, and the numbers crowd the map).
   function handleToggleLengths() {
-    handleGridChange({ ...grid, showLengths: !grid.showLengths });
+    if (!property) return;
+    const next = !grid.showLengths;
+    const now = Date.now();
+    const raw = currentRawSketch();
+    commitSketch({ levels: raw.levels.map((l) => ({ ...l, grid: { ...resolveGrid(l.grid), showLengths: next, updatedAt: now } })) });
   }
 
   // A distance dragged out in Measure mode is kept on the map as a dimension
@@ -1132,11 +1147,11 @@ export default function SiteMapScreen({ route, navigation }: Props) {
           )}
           {isPhotoMode ? null : (
             <Pressable onPress={handleToggleLengths} style={[styles.toolChip, grid.showLengths && styles.toolChipOn]}>
-              <Text style={[styles.toolChipText, grid.showLengths && styles.toolChipTextOn]}>Wall lengths: {grid.showLengths ? "On" : "Off"}</Text>
+              <Text style={[styles.toolChipText, grid.showLengths && styles.toolChipTextOn]}>Measurements: {grid.showLengths ? "On" : "Off"}</Text>
             </Pressable>
           )}
           <Pressable onPress={() => setSnap((v) => !v)} style={[styles.toolChip, snap && styles.toolChipOn]}>
-            <Text style={[styles.toolChipText, snap && styles.toolChipTextOn]}>Snap to grid &amp; corners: {snap ? "On" : "Off"}</Text>
+            <Text style={[styles.toolChipText, snap && styles.toolChipTextOn]}>Snap to grid: {snap ? "On" : "Off"}</Text>
           </Pressable>
         </View>
       ) : null}

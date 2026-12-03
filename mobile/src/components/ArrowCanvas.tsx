@@ -1162,7 +1162,7 @@ function SiteMapCanvasInner({
                   strokeWidth={2.5}
                   strokeDasharray={mode === "wall" ? undefined : "4,3"}
                 />
-                {mode === "wall" || mode === "measure"
+                {(mode === "wall" && grid.showLengths) || mode === "measure"
                   ? lengthTag("live-len", live.start.x / size.width, live.start.y / size.height, live.end.x / size.width, live.end.y / size.height, mode === "measure" ? MEASURE_COLOR : colors.primary)
                   : null}
                 {mode === "arrow" || (mode === "annotate" && annotationType === "arrow") ? (
@@ -1198,7 +1198,7 @@ function SiteMapCanvasInner({
               {!live && pointer ? (
                 <>
                   <SvgLine x1={chainPx.x} y1={chainPx.y} x2={pointer.x} y2={pointer.y} stroke={colors.primary} strokeWidth={2.5} strokeDasharray="6,4" />
-                  {lengthTag("chain-len", chainPx.x / size.width, chainPx.y / size.height, pointer.x / size.width, pointer.y / size.height, colors.primary)}
+                  {grid.showLengths ? lengthTag("chain-len", chainPx.x / size.width, chainPx.y / size.height, pointer.x / size.width, pointer.y / size.height, colors.primary) : null}
                 </>
               ) : null}
               <Circle cx={chainPx.x} cy={chainPx.y} r={12} stroke={AIM_COLOR} strokeWidth={2.5} fill="#ffffff" fillOpacity={0.95} />
