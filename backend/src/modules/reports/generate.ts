@@ -328,5 +328,10 @@ async function generateReportNow(inspectionId: string, generatedByUserId: string
       version,
     },
   });
+  // Only the newest version is kept. Every earlier one sat in the database for good
+  // (a photo-heavy report is 5-15 MB), which only ever grew it.
+  await prisma.storedFile
+    .deleteMany({ where: { key: { startsWith: `reports/${inspection.id}/report-v` }, NOT: { key } } })
+    .catch(() => undefined);
   return { report, buffer, data };
 }

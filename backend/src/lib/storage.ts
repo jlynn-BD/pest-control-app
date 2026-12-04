@@ -41,12 +41,27 @@ class DatabaseStorageAdapter implements StorageAdapter {
   async save(buffer: Buffer, key: string): Promise<string> {
     const k = safeKey(key);
     const contentType = contentTypeFor(k);
-    await prisma.storedFile.upsert({
-      where: { key: k },
-      create: { key: k, contentType, data: buffer },
-      update: { contentType, data: buffer },
-    });
-    return key;
+    // A large file is a big write. If the database drops the connection part-way
+    // (Prisma's P1017 "Server has closed the connection", or the database being
+    // briefly unreachable) the save is tried again on a fresh connection instead of
+    // failing the whole request - a finished report PDF was lost to this once.
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await prisma.storedFile.upsert({
+          where: { key: k },
+          create: { key: k, contentType, data: buffer },
+          update: { contentType, data: buffer },
+        });
+        return key;
+      } catch (err) {
+        const code = (err as { code?: string } | null)?.code;
+        const transient = code === "P1017" || code === "P1001" || code === "P1002" || code === "P1008";
+        if (!transient || attempt >= 3) throw err;
+        // eslint-disable-next-line no-console
+        console.error(`Saving ${k} failed (${code}); retrying (${attempt}/2)`);
+        await new Promise((resolve) => setTimeout(resolve, 500 * attempt));
+      }
+    }
   }
 
   async read(key: string): Promise<StoredObject | null> {
