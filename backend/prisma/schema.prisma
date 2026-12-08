@@ -619,6 +619,18 @@ model EstimateLineItem {
 // Kept in Postgres rather than on the API server's disk: the host's disk is
 // wiped on every redeploy/restart, which silently lost customer photos and
 // signatures. Keyed by the same "uploads/..", "reports/.." path the URLs use.
+// Running total of what the R2 bucket holds, so the app can enforce its own storage cap
+// (R2_MAX_TOTAL_BYTES; R2 has no hard quota). Updated by every save and delete;
+// "npm run storage:recount" rebuilds it from the bucket listing. One row, id "r2".
+model StorageUsage {
+  id          String    @id
+  totalBytes  BigInt    @default(0)
+  objectCount Int       @default(0)
+  warnedAt80  DateTime?
+  warnedAt100 DateTime?
+  updatedAt   DateTime  @updatedAt
+}
+
 model StoredFile {
   key         String   @id
   contentType String?

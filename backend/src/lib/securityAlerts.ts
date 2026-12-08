@@ -123,3 +123,16 @@ export async function notifySecurityEvent(
     }
   }
 }
+
+// A plain notice to every active admin (used for storage-capacity warnings). Best-effort.
+export async function emailAdmins(subject: string, body: string): Promise<void> {
+  if (!emailAvailable()) return;
+  const to = await adminEmails();
+  for (const address of to) {
+    try {
+      await sendEmail(address, `[PestApp] ${subject}`, body);
+    } catch (err) {
+      console.error("admin email failed", err instanceof Error ? err.message : err);
+    }
+  }
+}

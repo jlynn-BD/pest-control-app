@@ -261,10 +261,9 @@ propertiesRouter.delete(
   asyncHandler(async (req, res) => {
     const property = await prisma.property.findFirst({ where: { id: req.params.id, deletedAt: null } });
     if (!property) throw new HttpError(404, "Property not found");
-    await prisma.$transaction([
-      prisma.property.update({ where: { id: property.id }, data: { siteMapImageUrl: null, siteMapUpdatedAt: new Date() } }),
-      prisma.storedFile.deleteMany({ where: { key: { startsWith: `site-maps/${property.id}/` } } }),
-    ]);
+    await prisma.property.update({ where: { id: property.id }, data: { siteMapImageUrl: null, siteMapUpdatedAt: new Date() } });
+    // From R2 and/or the database, wherever the copies are.
+    await storage.deletePrefix(`site-maps/${property.id}/`);
     res.status(204).send();
   })
 );

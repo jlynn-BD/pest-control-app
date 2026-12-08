@@ -26,6 +26,11 @@ export function errorHandler(err: unknown, req: Request, res: Response, next: Ne
     res.status(400).json({ error: "Validation failed", details: err.flatten() });
     return;
   }
+  // An upload over the size limit that slipped past middleware/upload.ts.
+  if ((err as { name?: string; code?: string } | null)?.name === "MulterError" && (err as { code?: string }).code === "LIMIT_FILE_SIZE") {
+    res.status(413).json({ error: "That file is too large." });
+    return;
+  }
   if (err instanceof HttpError) {
     res.status(err.status).json({ error: err.message });
     return;

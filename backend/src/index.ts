@@ -7,6 +7,9 @@ import { blockEditsToCompletedInspections } from "./lib/inspectionLock";
 import { scopeTechnicians } from "./lib/technicianScope";
 import { verifyPhotoLink } from "./lib/mediaLinks";
 import { storage } from "./lib/storage";
+import { requestContext } from "./lib/requestContext";
+import { r2Storage, storageUsage } from "./lib/storage";
+import { formatBytes } from "./lib/storageLimits";
 import { auditRouter } from "./modules/audit/routes";
 import { authRouter } from "./modules/auth/routes";
 import { usersRouter } from "./modules/users/routes";
@@ -33,6 +36,7 @@ const app = express();
 // the sign-in rate limiter and audit log) the caller, not Render's proxy.
 app.set("trust proxy", 1);
 app.disable("x-powered-by");
+app.use(requestContext);
 app.use((req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "no-referrer");
@@ -119,4 +123,21 @@ const PORT = Number(process.env.PORT) || 4000;
 app.listen(PORT, () => {
   // eslint-disable-next-line no-console
   console.log(`Pest control API listening on http://localhost:${PORT}`);
+  // Which storage files go to, logged once at start-up so it is clear in Render's logs.
+  if (storage.backend === "r2" && r2Storage) {
+    // Also checks the bucket can be reached with the keys in Render, so a typo in the
+    // R2 settings shows up here at once ("r2Reachable": false + the error code).
+    Promise.all([storageUsage(), r2Storage.ping().then(() => null, (err) => err?.name ?? err?.code ?? "error")])
+      .then(([u, r2Error]) =>
+        // eslint-disable-next-line no-console
+        (r2Error ? console.error : console.log)(
+          JSON.stringify({ time: new Date().toISOString(), level: r2Error ? "error" : "info", event: "storage.start", backend: "r2", r2Reachable: !r2Error, errorCode: r2Error, totalBytes: u.totalBytes, objects: u.objectCount, capBytes: u.capBytes, used: `${formatBytes(u.totalBytes)} of ${formatBytes(u.capBytes)}` })
+        )
+      )
+      // eslint-disable-next-line no-console
+      .catch((err) => console.error(JSON.stringify({ time: new Date().toISOString(), level: "error", event: "storage.start", backend: "r2", result: "usage-unavailable", errorCode: err?.code ?? err?.name ?? null })));
+  } else {
+    // eslint-disable-next-line no-console
+    console.log(JSON.stringify({ time: new Date().toISOString(), level: "info", event: "storage.start", backend: "database" }));
+  }
 });

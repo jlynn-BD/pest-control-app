@@ -12,9 +12,13 @@
     "prisma:migrate:deploy": "prisma migrate deploy",
     "seed": "tsx prisma/seed.ts",
     "backup": "tsx scripts/backup.ts",
-    "restore": "tsx scripts/restore.ts"
+    "restore": "tsx scripts/restore.ts",
+    "storage:migrate": "tsx scripts/storage.ts migrate",
+    "storage:verify": "tsx scripts/storage.ts verify",
+    "storage:recount": "tsx scripts/storage.ts recount"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1186.0",
     "@pest-app/shared": "*",
     "@prisma/client": "^5.20.0",
     "@react-pdf/renderer": "^3.4.4",

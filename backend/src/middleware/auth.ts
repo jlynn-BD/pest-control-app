@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from "express";
 import { MFA_ENFORCED, verifyAccessToken } from "../lib/jwt";
 import { prisma } from "../lib/prisma";
 import { HttpError } from "./error-handler";
+import { setContextUser } from "../lib/requestContext";
 
 export interface AuthUser {
   id: string;
@@ -62,6 +63,7 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
         return;
       }
       req.user = { id: user.id, role: user.role, name: `${user.firstName} ${user.lastName}`.trim(), sessionId: payload.sid };
+      setContextUser(req.user);
       next();
     })
     .catch(next);

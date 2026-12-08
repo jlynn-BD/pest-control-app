@@ -102,6 +102,36 @@ The folder is remembered, so every later `npm run backup -w backend` also copies
 
 **Test a restore at least once** before you need one. A backup that has never been restored is a hope, not a backup.
 
+## File storage (Cloudflare R2)
+
+Photos, signatures, site-plan images and report PDFs are kept in a private Cloudflare R2 bucket once these are set on `pestapp-backend` (Render -> Environment):
+
+| Variable | Value |
+|---|---|
+| `R2_ENDPOINT` | `https://<account id>.r2.cloudflarestorage.com` (the **Default** S3 endpoint, no bucket name on the end) |
+| `R2_BUCKET` | `pestapp-files` |
+| `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` | from an R2 API token with **Object Read & Write** on this bucket only |
+| `MAX_FILE_BYTES` (optional) | largest single file, default `1073741824` (1 GB). Uploads are also never allowed past 15 MB, because they are held in the server's 512 MB of memory; allowing more would need uploads streamed straight to R2. |
+| `R2_MAX_TOTAL_BYTES` (optional) | total the bucket may hold, default `10737418240` (10 GB). R2 has no hard quota, so the app enforces this one. |
+
+Without the four `R2_*` variables everything stays in the database (the `StoredFile` table), as before.
+
+**How it behaves.** New files go only to R2 (a failed R2 write is an error, never a database write). Reads try R2 first, then the database, for files not migrated yet. A file over the size limit is refused (HTTP 413); a write that would pass the total limit is refused (HTTP 507, "storage is full, contact the office"). Admins get one email at 80% full and one when full (they re-arm below 70%). Files are only served through the signed-in API: admins and office can open any file; technicians can open any inspection's files (the team rule, read only) and property site plans; anything else is refused. The bucket must stay private: in Cloudflare, keep **Public Development URL** disabled and no **Custom Domain** on it.
+
+**Logs.** Every file operation is one JSON line in Render's Logs; search `storage.` - events `storage.start` (at boot: which storage is in use, whether R2 is reachable, how full it is), `storage.save`, `storage.read`, `storage.read_fallback`, `storage.read_denied`, `storage.delete`, `storage.reject_size`, `storage.reject_quota`, `storage.quota_warning`, `storage.migrate`, `storage.purge`, `storage.verify`. Each carries the file key, size, result, timing, the person and a request id (also returned to the app as the `X-Request-Id` header). File contents and keys/secrets are never logged. Rejections and storage warnings are also in the in-app Activity log.
+
+**Moving existing files out of the database** (Render -> `pestapp-backend` -> **Shell**, after the R2 variables are set and deployed):
+
+1. `npm run storage:migrate -w backend -- --dry-run` - lists what would be copied; changes nothing.
+2. `npm run storage:migrate -w backend` - copies every file to R2 one at a time and checks each copy (size and checksum). Deletes nothing. Safe to run again (copied files are skipped).
+3. `npm run storage:verify -w backend` - at this point it should only report that files are still in the database.
+4. `npm run storage:migrate -w backend -- --purge` - removes from the database only files whose R2 copy is verified, then confirms the table is empty.
+5. `npm run storage:verify -w backend` - must say "All good". `npm run storage:recount -w backend` resets the usage total from the bucket if verify says it is off.
+
+**Roll back.** Before step 4, removing the four `R2_*` variables puts everything back on the database (files saved to R2 in the meantime would then not open until the variables are back). After step 4 the files live only in R2, so keep the variables.
+
+**Backups.** `npm run backup -w backend` covers the database; once files are in R2 they are no longer inside it. R2 is durable storage, but it does not keep deleted files, so don't delete objects in the Cloudflare dashboard by hand.
+
 ## Known limitations on the free tier
 
 - **File uploads don't persist.** No disk is attached on the free backend plan, so photos, site-map images, and generated PDFs live on ephemeral local disk and disappear whenever the service restarts (including the automatic spin-down after 15 minutes idle). Findings/checklist/treatment data in Postgres is unaffected — only the actual files. Fix: upgrade `pestapp-backend` to a paid instance type and attach a Render Disk (ask and I'll wire it into `render.yaml`).
