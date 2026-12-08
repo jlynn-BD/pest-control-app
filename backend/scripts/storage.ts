@@ -154,18 +154,27 @@ async function verify(): Promise<number> {
   const inDatabase = await prisma.storedFile.count();
   if (inDatabase) problems.push(`${inDatabase} file(s) are still stored in the database (StoredFile).`);
 
-  // (b) every file the data points at exists in R2
+  // (b) every file the data points at exists in R2. Each reference carries the inspection
+  // (or property) it belongs to, so a missing file can be traced to a job.
   const objects = await r2.list();
   const inBucket = new Set(objects.map((o) => o.key));
-  const refs: { where: string; url: string | null }[] = [];
-  for (const p of await prisma.findingPhoto.findMany({ select: { id: true, fileUrl: true } })) refs.push({ where: `FindingPhoto ${p.id}`, url: p.fileUrl });
-  for (const p of await prisma.checklistResponsePhoto.findMany({ select: { id: true, fileUrl: true } })) refs.push({ where: `ChecklistResponsePhoto ${p.id}`, url: p.fileUrl });
-  for (const p of await prisma.inspectionPhoto.findMany({ select: { id: true, fileUrl: true } })) refs.push({ where: `InspectionPhoto ${p.id}`, url: p.fileUrl });
-  for (const s of await prisma.signature.findMany({ select: { id: true, imageUrl: true } })) refs.push({ where: `Signature ${s.id}`, url: s.imageUrl });
-  for (const p of await prisma.property.findMany({ where: { siteMapImageUrl: { not: null } }, select: { id: true, siteMapImageUrl: true } })) refs.push({ where: `Property ${p.id} site plan`, url: p.siteMapImageUrl });
-  for (const r of await prisma.report.findMany({ select: { id: true, inspectionId: true, version: true } })) refs.push({ where: `Report ${r.id}`, url: `reports/${r.inspectionId}/report-v${r.version}.pdf` });
+  type Ref = { where: string; url: string | null; inspectionId?: string | null; propertyId?: string | null };
+  const refs: Ref[] = [];
+  for (const p of await prisma.findingPhoto.findMany({ select: { id: true, fileUrl: true, finding: { select: { inspectionId: true } } } }))
+    refs.push({ where: `Finding photo ${p.id}`, url: p.fileUrl, inspectionId: p.finding.inspectionId });
+  for (const p of await prisma.checklistResponsePhoto.findMany({ select: { id: true, fileUrl: true, checklistResponse: { select: { inspectionId: true } } } }))
+    refs.push({ where: `Checklist photo ${p.id}`, url: p.fileUrl, inspectionId: p.checklistResponse.inspectionId });
+  for (const p of await prisma.inspectionPhoto.findMany({ select: { id: true, fileUrl: true, inspectionId: true } }))
+    refs.push({ where: `Inspection photo ${p.id}`, url: p.fileUrl, inspectionId: p.inspectionId });
+  for (const s of await prisma.signature.findMany({ select: { id: true, imageUrl: true, signerType: true, inspectionId: true } }))
+    refs.push({ where: `${s.signerType === "CUSTOMER" ? "Customer" : "Technician"} signature ${s.id}`, url: s.imageUrl, inspectionId: s.inspectionId });
+  for (const p of await prisma.property.findMany({ where: { siteMapImageUrl: { not: null } }, select: { id: true, siteMapImageUrl: true } }))
+    refs.push({ where: `Site plan of property ${p.id}`, url: p.siteMapImageUrl, propertyId: p.id });
+  for (const r of await prisma.report.findMany({ select: { id: true, inspectionId: true, version: true } }))
+    refs.push({ where: `Report PDF v${r.version}`, url: `reports/${r.inspectionId}/report-v${r.version}.pdf`, inspectionId: r.inspectionId });
 
   let checked = 0;
+  const missing: Ref[] = [];
   for (const ref of refs) {
     const key = keyFromUrl(ref.url);
     if (!key) {
@@ -173,7 +182,42 @@ async function verify(): Promise<number> {
       continue;
     }
     checked++;
-    if (!inBucket.has(key)) problems.push(`${ref.where}: ${key} is missing from R2`);
+    if (!inBucket.has(key)) missing.push(ref);
+  }
+
+  // Missing files, grouped by job. Files of removed records (deleted test records, removed
+  // properties) are listed for information only; the others are problems to look at.
+  let notes = 0;
+  if (missing.length) {
+    const inspectionIds = [...new Set(missing.map((m) => m.inspectionId).filter((x): x is string => Boolean(x)))];
+    const inspections = new Map(
+      (
+        await prisma.inspection.findMany({
+          where: { id: { in: inspectionIds } },
+          select: { id: true, status: true, createdAt: true, completedAt: true, deletedAt: true, customer: { select: { name: true } }, property: { select: { addressLine1: true, city: true } }, technician: { select: { firstName: true, lastName: true } } },
+        })
+      ).map((i) => [i.id, i])
+    );
+    const groups = new Map<string, Ref[]>();
+    for (const m of missing) {
+      const g = m.inspectionId ? `i:${m.inspectionId}` : `p:${m.propertyId ?? "?"}`;
+      groups.set(g, [...(groups.get(g) ?? []), m]);
+    }
+    console.log(`\nFiles the data points at but that exist nowhere (not in R2, and not in the database before the move):`);
+    for (const [g, list] of groups) {
+      const insp = g.startsWith("i:") ? inspections.get(g.slice(2)) : undefined;
+      const removed = Boolean(insp?.deletedAt);
+      const label = insp
+        ? `${(insp.completedAt ?? insp.createdAt).toISOString().slice(0, 10)}  ${insp.customer.name} - ${insp.property.addressLine1}, ${insp.property.city}  (${insp.status.toLowerCase()}, ${insp.technician.firstName} ${insp.technician.lastName}, inspection ${insp.id})`
+        : g.startsWith("p:")
+          ? `Property ${g.slice(2)}`
+          : `Inspection ${g.slice(2)} (no longer in the database)`;
+      console.log(`  ${removed ? "[removed record - for information] " : ""}${label}`);
+      for (const m of list) console.log(`      missing: ${m.where} - ${keyFromUrl(m.url)}`);
+      if (removed) notes += list.length;
+      else for (const m of list) problems.push(`${m.where}: ${keyFromUrl(m.url)} is missing (${label})`);
+    }
+    console.log("");
   }
 
   // (c) the running total matches the bucket
@@ -191,6 +235,7 @@ async function verify(): Promise<number> {
     objectsInBucket: objects.length,
     bucketBytes,
     problems: problems.length,
+    missingInRemovedRecords: notes,
   });
   console.log(`Checked ${checked} file reference(s) against ${objects.length} object(s) in R2 (${formatBytes(bucketBytes)} of ${formatBytes(maxTotalBytes())}).`);
   if (problems.length) {
