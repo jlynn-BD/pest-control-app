@@ -39,7 +39,7 @@ reportsRouter.post(
   })
 );
 
-// "Send the office copy": the technician + Blue Duck copy that normally goes out by
+// "Send the office copy": the operations manager + Blue Duck office copy that normally goes out by
 // itself once the inspection is signed and completed. For one that didn't go out
 // (it is only ever sent once - this does nothing if it already was).
 reportsRouter.post(

@@ -181,11 +181,11 @@ export async function maybeEmailReportToCustomer(req: Request, inspectionId: str
 }
 
 // ---- The Blue Duck copy ------------------------------------------------------
-// Every finished inspection also goes to the technician who did it (the email
-// they sign in with) and to Blue Duck's office (hello@trustblueduck.com, or
-// whatever REPORT_COPY_TO says), so the company has the signed report, who did
-// the work and who signed (and when) without relying on the technician or the
-// customer to pass it on. Same trigger
+// Every finished inspection also goes to Blue Duck's operations manager and
+// office (the addresses below, or whatever REPORT_COPY_TO says), so the company
+// has the signed report, who did the work and who signed (and when) without
+// relying on the technician or the customer to pass it on. The technician who
+// did the job does not get a copy. Same trigger
 // as the customer email (completed + both signatures) but independent of it:
 // it is sent even when the customer has no email on file, and it says whether
 // the customer's copy went out. It attaches the same stored PDF the customer
@@ -195,14 +195,11 @@ export type CompanyCopyOutcome =
   | { sent: true; to: string[] }
   | { sent: false; reason: "not_ready" | "not_configured" | "already_sent" | "failed" };
 
-export const DEFAULT_OFFICE_COPY = "hello@trustblueduck.com";
+export const DEFAULT_COPY_TO = "tmartin@blueduckpestcontrol.com, hello@trustblueduck.com";
 
-// The office address(es) - REPORT_COPY_TO (comma separated) replaces the
-// default - plus the technician's own login address when it is a real mailbox
-// (demo/reserved addresses are skipped, like the customer's). No duplicates.
-export function companyCopyAddresses(technicianEmail?: string | null): string[] {
-  const office = (process.env.REPORT_COPY_TO?.trim() || DEFAULT_OFFICE_COPY).split(/[,;\s]+/).map((a) => a.trim());
-  const all = [...(isRealCustomerEmail(technicianEmail) ? [technicianEmail.trim()] : []), ...office].filter((a) => EMAIL_RE.test(a));
+// REPORT_COPY_TO (comma separated) replaces the default addresses. No duplicates.
+export function companyCopyAddresses(): string[] {
+  const all = (process.env.REPORT_COPY_TO?.trim() || DEFAULT_COPY_TO).split(/[,;\s]+/).filter((a) => EMAIL_RE.test(a));
   const seen = new Set<string>();
   return all.filter((a) => (seen.has(a.toLowerCase()) ? false : (seen.add(a.toLowerCase()), true)));
 }
@@ -233,7 +230,7 @@ export async function maybeEmailReportToCompany(req: Request, inspectionId: stri
     },
   });
   if (!inspection) return { sent: false, reason: "not_ready" };
-  const to = companyCopyAddresses(inspection.technician.email);
+  const to = companyCopyAddresses();
   if (to.length === 0) return { sent: false, reason: "not_configured" };
   const latest = (type: string) => [...inspection.signatures].reverse().find((s) => s.signerType === type);
   const techSig = latest("TECHNICIAN");
@@ -307,7 +304,7 @@ export async function maybeEmailReportToCompany(req: Request, inspectionId: stri
       entityType: "Report",
       entityId: inspection.report?.id ?? null,
       label: address,
-      summary: "sent the Blue Duck office its copy of the signed inspection report",
+      summary: "sent the operations manager and the Blue Duck office their copy of the signed inspection report",
       links: { inspectionId: inspection.id, customerId: inspection.customerId, propertyId: inspection.propertyId },
     });
     await prisma.inspection.updateMany({ where: { id: inspection.id }, data: { companyCopiedAt: new Date(), companyCopiedTo: to.join(", ") } });

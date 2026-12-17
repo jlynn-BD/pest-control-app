@@ -99,12 +99,12 @@ export function ReportCard({ inspectionId, readOnly = false }: { inspectionId: s
             <Text style={styles.meta}>
               {copyNote ??
                 (report.companyCopiedAt
-                  ? `Copy sent to the technician and Blue Duck on ${new Date(report.companyCopiedAt).toLocaleString()}`
-                  : "A copy goes to the technician and to Blue Duck automatically once the inspection is signed and completed.")}
+                  ? `Copy sent to Blue Duck on ${new Date(report.companyCopiedAt).toLocaleString()}`
+                  : "A copy goes to Blue Duck automatically once the inspection is signed and completed.")}
             </Text>
           )}
           {readOnly || report.companyCopiedAt || copyNote ? null : (
-            <PrimaryButton title="Send copy to technician & Blue Duck" onPress={() => copyMutation.mutate()} loading={copyMutation.isPending} variant="navy" />
+            <PrimaryButton title="Send copy to Blue Duck" onPress={() => copyMutation.mutate()} loading={copyMutation.isPending} variant="navy" />
           )}
           {readOnly ? null : (
             <PrimaryButton
