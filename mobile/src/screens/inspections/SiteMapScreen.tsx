@@ -4,6 +4,8 @@ import {
   applyLevelEdit,
   getSiteMapLevelRank,
   clampZoom,
+  DOOR_REACH,
+  seatDoor,
   DEFAULT_SITE_MAP_VIEW,
   fitView,
   formatFeet,
@@ -14,7 +16,11 @@ import {
   MIN_GRID_CELL,
   DEFAULT_SITE_MAP_GRID,
   parseRawSketch,
+  placeSymbol,
   resolveGrid,
+  rotateSymbol,
+  siteMapSymbol,
+  SiteMapSymbolId,
   RawLevel,
   RawSketch,
   SITE_MAP_LEVEL_SUGGESTIONS,
@@ -43,6 +49,7 @@ import { useCompletedLock } from "../../lib/useCompletedLock";
 import { InspectionsStackParamList } from "../../navigation/navigationTypes";
 import { Geometry, MEASURE_COLOR, siteMapHintText, SiteMapArrow, SiteMapCanvas, SiteMapMode } from "../../components/ArrowCanvas";
 import { FindingEditorForm } from "../../components/FindingEditorForm";
+import { SymbolPalette } from "../../components/SymbolPalette";
 import { Badge, Card, Field, PrimaryButton, colors, fonts } from "../../components/ui";
 import type { LocalProperty } from "../../db/types";
 import type { Point } from "../../lib/arrowGeometry";
@@ -88,7 +95,7 @@ const ANNOTATION_COLORS = [
 type LastAction =
   | { kind: "wall"; id: string }
   | { kind: "label"; id: string; text: string }
-  | { kind: "annotation"; id: string };
+  | { kind: "annotation"; id: string; name?: string };
 
 export default function SiteMapScreen({ route, navigation }: Props) {
   // Wide screen (tablet / landscape): the map on the left, and everything that
@@ -139,6 +146,9 @@ export default function SiteMapScreen({ route, navigation }: Props) {
   const [removingPhoto, setRemovingPhoto] = useState(false);
   // Pull drawn/dragged points onto the grid and nearby wall ends.
   const [snap, setSnap] = useState(true);
+  // Ready-made symbols: the map's surface (to drop onto) and the one being dragged over it.
+  const canvasRef = useRef<View>(null);
+  const [dragSymbol, setDragSymbol] = useState<{ id: SiteMapSymbolId; at: Point } | null>(null);
   // The level as it was before each edit, newest last - what Undo steps back
   // through. `undoCount` is just so the button re-renders when it changes.
   const undoStack = useRef<{ levelId: string; level: SiteMapLevel }[]>([]);
@@ -296,6 +306,7 @@ export default function SiteMapScreen({ route, navigation }: Props) {
             ? "Keep tapping corners - each tap adds a wall. Tap the last corner again to stop. Tap a wall to see its length or change it."
             : null;
   const annotationCount = selectedLevel?.annotations.length ?? 0;
+  const selectedAnnotation = selectedLevel?.annotations.find((a) => a.id === selectedAnnotationId) ?? null;
 
   // Every checklist step is open (they can be done in any order), so every
   // category is offered here (see ChecklistPanel's allowedCategories prop /
@@ -621,6 +632,40 @@ export default function SiteMapScreen({ route, navigation }: Props) {
     else setLastAction({ kind: "annotation", id });
   }
 
+  // Where a symbol would go for a finger at `at` (0-1 within the map on screen).
+  function symbolAt(id: SiteMapSymbolId, at: Point) {
+    const point = { x: view.x + at.x / view.zoom, y: view.y + at.y / view.zoom };
+    return placeSymbol(id, point, view.zoom, selectedLevel?.lines ?? [], snap ? grid : null);
+  }
+
+  // A ready-made symbol put on the map: drawn and named already, so there is nothing
+  // more to do. Tapping it later offers turn, resize and delete.
+  async function handleAddSymbol(symbol: SiteMapSymbolId, at: Point) {
+    const def = siteMapSymbol(symbol);
+    if (!def) return;
+    const id = generateId();
+    const place = symbolAt(symbol, at);
+    const ok = await persistSelectedLevel((l) => ({
+      ...l,
+      annotations: [...l.annotations, { id, type: "rect", color: "#002255", label: def.name, symbol, ...place }],
+    }));
+    if (!ok) return;
+    // Put down any drawing tool, so the next touch moves things rather than drawing.
+    setMode("view");
+    setPendingLabelPoint(null);
+    setEditingLabel(null);
+    setSelectedWallId(null);
+    setSelectedAnnotationId(null);
+    setShapeLabelText("");
+    setLastAction({ kind: "annotation", id, name: def.name });
+  }
+
+  function handleRotateSymbol() {
+    const id = selectedAnnotationId;
+    if (!id) return;
+    persistSelectedLevel((l) => ({ ...l, annotations: l.annotations.map((a) => (a.id === id ? { ...a, ...rotateSymbol(a) } : a)) }));
+  }
+
   function selectShapeForNaming(id: string, currentName: string) {
     setMode("view");
     setPendingLabelPoint(null);
@@ -638,7 +683,7 @@ export default function SiteMapScreen({ route, navigation }: Props) {
     const PAD = 0.02;
     let best: { id: string; label: string; area: number } | null = null;
     for (const a of selectedLevel?.annotations ?? []) {
-      if (a.type !== "rect" || a.x2 == null || a.y2 == null) continue;
+      if (a.type !== "rect" || a.symbol || a.x2 == null || a.y2 == null) continue;
       const minX = Math.min(a.x1, a.x2) - PAD;
       const maxX = Math.max(a.x1, a.x2) + PAD;
       const minY = Math.min(a.y1, a.y2) - PAD;
@@ -715,9 +760,18 @@ export default function SiteMapScreen({ route, navigation }: Props) {
   function handleUpdateAnnotation(id: string, g: Geometry) {
     return persistSelectedLevel((l) => ({
       ...l,
-      annotations: l.annotations.map((a) =>
-        a.id === id ? (a.type === "x" ? { ...a, x1: g.x1, y1: g.y1 } : { ...a, x1: g.x1, y1: g.y1, x2: g.x2, y2: g.y2 }) : a
-      ),
+      annotations: l.annotations.map((a) => {
+        if (a.id !== id) return a;
+        if (a.type === "x") return { ...a, x1: g.x1, y1: g.y1 };
+        const next = { ...a, x1: g.x1, y1: g.y1, x2: g.x2, y2: g.y2 };
+        // A front door that was moved (not resized) settles into the wall it lands by.
+        if (a.symbol !== "front_door" || g.x2 === undefined || g.y2 === undefined) return next;
+        const w = Math.abs(g.x2 - g.x1);
+        const h = Math.abs(g.y2 - g.y1);
+        const moved = Math.abs(w - Math.abs((a.x2 ?? a.x1) - a.x1)) < 1e-6 && Math.abs(h - Math.abs((a.y2 ?? a.y1) - a.y1)) < 1e-6;
+        const seat = moved ? seatDoor({ x: (g.x1 + g.x2) / 2, y: (g.y1 + g.y2) / 2 }, Math.max(w, h), Math.min(w, h), DOOR_REACH / view.zoom, l.lines) : null;
+        return seat ? { ...next, ...seat } : next;
+      }),
     }));
   }
 
@@ -1034,6 +1088,16 @@ export default function SiteMapScreen({ route, navigation }: Props) {
     setLastAction(null);
   }
 
+  const symbolPalette =
+    canDraw && !isPhotoMode && !editorOpen && mode !== "marker" ? (
+      <SymbolPalette
+        canvasRef={canvasRef}
+        onHover={(id, at) => setDragSymbol(at ? { id, at } : null)}
+        onDrop={handleAddSymbol}
+        onTap={(id) => handleAddSymbol(id, { x: 0.5, y: 0.5 })}
+      />
+    ) : null;
+
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       {propertyOnly && property ? (
@@ -1156,10 +1220,14 @@ export default function SiteMapScreen({ route, navigation }: Props) {
         </View>
       ) : null}
       {sketchPending ? <Text style={styles.hint}>Saved on this device - will sync when there's a connection</Text> : null}
+      {/* On a phone or upright tablet the symbols sit just above the map, so both are on screen for the drag. */}
+      {wide ? null : symbolPalette}
       <View style={wide ? styles.wideRow : null}>
       <View style={wide ? styles.wideMap : null}>
       <SiteMapCanvas
         imageUri={imageUri}
+        canvasRef={canvasRef}
+        dropPreview={dragSymbol ? { id: "drop-preview", type: "rect", color: "#002255", symbol: dragSymbol.id, ...symbolAt(dragSymbol.id, dragSymbol.at) } : null}
         resetChainSignal={chainReset}
         onChainActiveChange={setWallRun}
         arrows={visibleArrows}
@@ -1209,6 +1277,8 @@ export default function SiteMapScreen({ route, navigation }: Props) {
       />
       </View>
       <View style={wide ? styles.widePanel : null}>
+
+      {wide ? symbolPalette : null}
 
       {canDraw && !editorOpen ? (
         <View style={styles.undoRow}>
@@ -1460,10 +1530,12 @@ export default function SiteMapScreen({ route, navigation }: Props) {
       {selectedAnnotationId ? (
         <Card style={styles.labelPromptCard}>
           <Text style={styles.editorTitle}>
-            {selectedLevel?.annotations.find((a) => a.id === selectedAnnotationId)?.type === "measure" ? "Measurement" : "Shape"}
+            {siteMapSymbol(selectedAnnotation?.symbol)?.name ?? (selectedAnnotation?.type === "measure" ? "Measurement" : "Shape")}
           </Text>
           <Text style={styles.editHint}>
-            {selectedLevel?.annotations.find((a) => a.id === selectedAnnotationId)?.type === "x"
+            {selectedAnnotation?.symbol
+              ? "Drag it to move it, drag the dot to resize it, or turn it to face the right way."
+              : selectedLevel?.annotations.find((a) => a.id === selectedAnnotationId)?.type === "x"
               ? "Drag the mark to move it."
               : selectedLevel?.annotations.find((a) => a.id === selectedAnnotationId)?.type === "measure"
                 ? "Drag the line to move it, or drag a dot to measure something else."
@@ -1523,7 +1595,14 @@ export default function SiteMapScreen({ route, navigation }: Props) {
               </Text>
             </View>
           ) : null}
-          <View style={styles.colorRow}>
+          {selectedAnnotation?.symbol ? (
+            <View style={styles.buttonRow}>
+              <View style={styles.buttonHalf}>
+                <PrimaryButton title="⟳ Turn" onPress={handleRotateSymbol} />
+              </View>
+            </View>
+          ) : null}
+          <View style={[styles.colorRow, selectedAnnotation?.symbol ? styles.hidden : null]}>
             {ANNOTATION_COLORS.map((c) => (
               <Pressable
                 key={c.value}
@@ -1555,7 +1634,7 @@ export default function SiteMapScreen({ route, navigation }: Props) {
       {lastAction ? (
         <Card style={styles.lastActionCard}>
           <Text style={styles.editorTitle}>
-            {lastAction.kind === "wall" ? "✓ Wall saved" : lastAction.kind === "annotation" ? "✓ Annotation saved" : `✓ Label saved: "${lastAction.text}"`}
+            {lastAction.kind === "wall" ? "✓ Wall saved" : lastAction.kind === "annotation" ? (lastAction.name ? `✓ ${lastAction.name} added - tap it to turn or resize` : "✓ Annotation saved") : `✓ Label saved: "${lastAction.text}"`}
           </Text>
           <View style={styles.buttonRow}>
             <View style={styles.buttonHalf}>
@@ -1729,6 +1808,7 @@ const styles = StyleSheet.create({
   buttonThird: { flex: 1 },
   buttonHalf: { flex: 1 },
   buttonRow: { flexDirection: "row", gap: 10, marginTop: 10 },
+  hidden: { display: "none" },
   hint: { fontSize: 12, color: colors.textMuted, textAlign: "center", marginTop: 10 },
   drawHint: {
     fontSize: 12,

@@ -312,6 +312,9 @@ const siteMapSketchSchema = z.object({
               label: z.string().optional(),
               labelDx: z.number().optional(),
               labelDy: z.number().optional(),
+              // Ready-made symbols (Front Door, Stairs...) - see siteMapSymbols.
+              symbol: z.string().max(40).optional(),
+              rotation: z.number().optional(),
               ...stampFields,
             })
             .refine((v) => v.deleted === true || (!!v.type && !!v.color && v.x1 !== undefined && v.y1 !== undefined), "annotation needs type, color and position")

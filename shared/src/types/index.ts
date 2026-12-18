@@ -141,6 +141,10 @@ export interface SiteMapAnnotation {
   // the shape is moved or resized.
   labelDx?: number;
   labelDy?: number;
+  // A ready-made symbol (see constants/siteMapSymbols) drawn in this "rect"'s box,
+  // turned by quarter turns.
+  symbol?: string;
+  rotation?: number;
 }
 
 // A sketch is split into technician-defined levels (e.g. "Exterior", "1st

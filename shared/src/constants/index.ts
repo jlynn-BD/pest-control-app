@@ -5,6 +5,7 @@ export * from "./followUp";
 export * from "./siteMapMerge";
 export * from "./siteMapGrid";
 export * from "./siteMapView";
+export * from "./siteMapSymbols";
 
 // Findings describe evidence, entry points, and risk factors as guidance
 // text for the Notes field rather than structured pickers - Matt's ask, see

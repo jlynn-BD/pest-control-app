@@ -1,4 +1,4 @@
-import { DEFAULT_SITE_MAP_VIEW, formatFeet, gridFeet, resolveGrid } from "@pest-app/shared";
+import { captionOffset, DEFAULT_SITE_MAP_VIEW, formatFeet, gridFeet, resolveGrid, symbolDrawing } from "@pest-app/shared";
 import type { SiteMapAnnotation, SiteMapAnnotationType, SiteMapGrid, SiteMapView } from "@pest-app/shared";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { LayoutChangeEvent, PanResponder, Platform, Pressable, StyleSheet, Text, View } from "react-native";
@@ -283,6 +283,29 @@ const SEVERITY_COLOR: Record<string, string> = {
   CRITICAL: colors.danger,
 };
 
+// A ready-made symbol drawn in its box (see shared siteMapSymbols).
+function symbolShapes(a: SiteMapAnnotation, size: { width: number; height: number }) {
+  const x2 = a.x2 ?? a.x1;
+  const y2 = a.y2 ?? a.y1;
+  const drawing = symbolDrawing(a.symbol ?? "", a.rotation ?? 0, {
+    x: Math.min(a.x1, x2) * size.width,
+    y: Math.min(a.y1, y2) * size.height,
+    w: Math.abs(x2 - a.x1) * size.width,
+    h: Math.abs(y2 - a.y1) * size.height,
+  });
+  if (!drawing) return null;
+  return (
+    <React.Fragment key={`symbol-${a.id}`}>
+      {drawing.masks.map((m, i) => (
+        <Rect key={`mask-${i}`} x={m.x} y={m.y} width={m.w} height={m.h} fill="#ffffff" />
+      ))}
+      {drawing.lines.map((l, i) => (
+        <SvgLine key={`part-${i}`} x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} stroke={l.accent ? MEASURE_COLOR : colors.text} strokeWidth={l.heavy ? 2.5 : l.accent ? 2 : 1} strokeLinecap="round" />
+      ))}
+    </React.Fragment>
+  );
+}
+
 // On a phone the browser treats a finger drag as "scroll the page" unless the
 // element says otherwise - which made the whole screen slide around while
 // drawing or dragging a shape. touch-action: none on the drawing surface (and
@@ -544,7 +567,13 @@ function SiteMapCanvasInner({
   selectedAnnotationId = null,
   chainStart = null,
   onChainChange,
+  canvasRef,
+  dropPreview = null,
 }: {
+  // The square drawing surface itself, so a symbol dragged onto it can be placed.
+  canvasRef?: React.RefObject<View | null>;
+  // The symbol being dragged over the map, shown where it would land.
+  dropPreview?: SiteMapAnnotation | null;
   imageUri: string | null;
   arrows: SiteMapArrow[];
   savedLines?: WallLine[];
@@ -696,7 +725,9 @@ function SiteMapCanvasInner({
     }
     for (const a of shownAnnotations) {
       if (mode === "view" && a.id === selectedAnnotationId) continue;
-      const d = distToElement(tapX, tapY, a, elementKind(a), W, H);
+      let d = distToElement(tapX, tapY, a, elementKind(a), W, H);
+      // A tap inside a symbol means the symbol, even when it sits on a wall.
+      if (a.symbol && d <= 12) d = Math.min(d, 4);
       if (d < bestD) {
         bestD = d;
         best = { kind: "annotation", id: a.id };
@@ -870,6 +901,8 @@ function SiteMapCanvasInner({
     const maxY = Math.max(shown.y1, sy2) * H;
     const handles: { key: HandleKind; x: number; y: number }[] = isPoint
       ? []
+      : selAnn?.symbol
+        ? [{ key: "br", x: maxX + 14, y: maxY + 14 }]
       : isRect
         ? [
             { key: "tl", x: minX, y: minY },
@@ -964,6 +997,26 @@ function SiteMapCanvasInner({
     );
   }
 
+  // Press and drag an issue's label or its X to move the whole marker.
+  function arrowDragProps(a: SiteMapArrow) {
+    const orig = arrows.find((x) => x.id === a.id) ?? a;
+    return {
+      pointerEvents: canGrabItems ? ("auto" as const) : ("none" as const),
+      onDrag: (dx: number, dy: number) => setDraftArrow({ id: a.id, dx: dx / size.width, dy: dy / size.height }),
+      onDrop: (dx: number, dy: number) => {
+        if (Math.abs(dx) < 4 && Math.abs(dy) < 4) {
+          setDraftArrow(null);
+          return;
+        }
+        const ndx = dx / size.width;
+        const ndy = dy / size.height;
+        setDraftArrow(null);
+        onArrowMove?.(a.id, { x: orig.startX + ndx, y: orig.startY + ndy }, { x: orig.endX + ndx, y: orig.endY + ndy });
+      },
+      onCancel: () => setDraftArrow(null),
+    };
+  }
+
   // A small length tag sitting beside a line, nudged to the side of it and
   // kept inside the map.
   const lengthTag = (key: string, x1: number, y1: number, x2: number, y2: number, color: string, text = lengthText(x1, y1, x2, y2), emphasis = false) => {
@@ -1002,6 +1055,7 @@ function SiteMapCanvasInner({
 
   return (
     <View
+      ref={canvasRef}
       style={[styles.container, NO_SELECT, gestureMode !== "view" ? NO_PAGE_SCROLL : null, drawCursor(gestureMode)]}
       onLayout={handleLayout}
       {...panHandlers}
@@ -1052,6 +1106,8 @@ function SiteMapCanvasInner({
               strokeWidth={l.id === selectedWallId ? 5 : 3}
             />
           ))}
+          {/* Symbols sit on the walls (a door opens one) and under issue marks. */}
+          {shownAnnotations.filter((a) => a.symbol).map((a) => symbolShapes(a, size))}
           {[...shownWalls, ...pendingLines]
             .filter((l) => grid.showLengths || l.id === selectedWallId || (draft?.kind === "wall" && (draft.id === l.id || draft.also?.some((o) => o.id === l.id))))
             .map((l) =>
@@ -1122,6 +1178,10 @@ function SiteMapCanvasInner({
             const ry1 = Math.min(a.y1, a.y2 ?? a.y1) * size.height;
             const rw = Math.abs((a.x2 ?? a.x1) - a.x1) * size.width;
             const rh = Math.abs((a.y2 ?? a.y1) - a.y1) * size.height;
+            // A symbol is already drawn above; only its selection outline goes here.
+            if (a.symbol) {
+              return selected ? <Rect key={`ann-${a.id}`} x={rx1 - 4} y={ry1 - 4} width={rw + 8} height={rh + 8} stroke={colors.danger} strokeWidth={1.5} strokeDasharray="5,4" fill="none" /> : null;
+            }
             return (
               <Rect
                 key={`ann-${a.id}`}
@@ -1137,6 +1197,7 @@ function SiteMapCanvasInner({
               />
             );
           })}
+          {dropPreview ? symbolShapes(dropPreview, size) : null}
           {live && gestureMode !== "pan" && mode !== "grid" ? (
             mode === "annotate" && annotationType === "rect" ? (
               <Rect
@@ -1230,24 +1291,9 @@ function SiteMapCanvasInner({
             const top = Math.min(Math.max(a.startY * size.height - 14, 4), size.height - 28);
             const orig = arrows.find((x) => x.id === a.id) ?? a;
             const color = SEVERITY_COLOR[a.severity] ?? colors.text;
-            // Press and drag either the label or the X itself to move the whole
-            // issue marker; a plain tap opens it. (Two markers close together can
-            // have overlapping labels, so a tap picks the one whose label is nearest.)
-            const dragProps = {
-              pointerEvents: canGrabItems ? ("auto" as const) : ("none" as const),
-              onDrag: (dx: number, dy: number) => setDraftArrow({ id: a.id, dx: dx / size.width, dy: dy / size.height }),
-              onDrop: (dx: number, dy: number) => {
-                if (Math.abs(dx) < 4 && Math.abs(dy) < 4) {
-                  setDraftArrow(null);
-                  return;
-                }
-                const ndx = dx / size.width;
-                const ndy = dy / size.height;
-                setDraftArrow(null);
-                onArrowMove?.(a.id, { x: orig.startX + ndx, y: orig.startY + ndy }, { x: orig.endX + ndx, y: orig.endY + ndy });
-              },
-              onCancel: () => setDraftArrow(null),
-            };
+            // A plain tap opens the issue. (Two markers close together can have
+            // overlapping labels, so a tap picks the one whose label is nearest.)
+            const dragProps = arrowDragProps(a);
             const pickNearest = (tapX: number, tapY: number) => {
               let best = orig;
               let bestDist = Infinity;
@@ -1304,7 +1350,7 @@ function SiteMapCanvasInner({
           clean up a duplicate/misplaced X immediately without first
           backing out of X-mark mode. */}
       {size.width > 0 && (mode === "view" || (mode === "annotate" && annotationType === "x"))
-        ? shownAnnotations.filter((a) => !(mode === "view" && a.id === selectedAnnotationId)).map((a) => (
+        ? shownAnnotations.filter((a) => !(mode === "view" && (a.id === selectedAnnotationId || (a.symbol && onAnnotationChange)))).map((a) => (
             <Pressable
               key={`ann-hit-${a.id}`}
               onPress={(e) => {
@@ -1317,7 +1363,60 @@ function SiteMapCanvasInner({
             />
           ))
         : null}
+      {/* A symbol is dragged straight away, no selecting first (not on read-only maps). */}
+      {size.width > 0 && mode === "view" && onAnnotationChange
+        ? shownAnnotations
+            .filter((a) => a.symbol && a.id !== selectedAnnotationId)
+            .map((a) => {
+              const own = annotations.find((x) => x.id === a.id) ?? a;
+              const box = annotationHitRect(a, size.width, size.height, 4);
+              const moved = (dx: number, dy: number) => applyDrag({ x1: own.x1, y1: own.y1, x2: own.x2, y2: own.y2 }, "move", dx / size.width, dy / size.height);
+              return (
+                <DragSurface
+                  key={`symbol-${a.id}`}
+                  style={[styles.wallHitArea, box]}
+                  onDrag={(dx, dy) => setDraft({ kind: "annotation", id: a.id, g: moved(dx, dy) })}
+                  onDrop={async (dx, dy) => {
+                    if (Math.abs(dx) < 4 && Math.abs(dy) < 4) {
+                      setDraft(null);
+                      onAnnotationPress?.(a.id); // a tap selects it
+                      return;
+                    }
+                    setDraft({ kind: "annotation", id: a.id, g: moved(dx, dy) });
+                    try {
+                      await onAnnotationChange?.(a.id, moved(dx, dy));
+                    } finally {
+                      setDraft(null);
+                    }
+                  }}
+                  onCancel={() => setDraft(null)}
+                />
+              );
+            })
+        : null}
       {size.width > 0 && mode === "view" ? renderShapeEditor() : null}
+      {/* An issue's X inside a symbol (say, in the garage) stays on top of it. */}
+      {size.width > 0 && mode === "view" && onAnnotationChange
+        ? shownArrows
+            .filter((a) =>
+              shownAnnotations.some(
+                (s) =>
+                  s.symbol &&
+                  a.endX >= Math.min(s.x1, s.x2 ?? s.x1) &&
+                  a.endX <= Math.max(s.x1, s.x2 ?? s.x1) &&
+                  a.endY >= Math.min(s.y1, s.y2 ?? s.y1) &&
+                  a.endY <= Math.max(s.y1, s.y2 ?? s.y1)
+              )
+            )
+            .map((a) => (
+              <DragSurface
+                key={`x-over-symbol-${a.id}`}
+                {...arrowDragProps(a)}
+                onTap={() => onArrowPress?.(a.id)}
+                style={[styles.arrowXGrab, { left: a.endX * size.width - 24, top: a.endY * size.height - 24 }]}
+              />
+            ))
+        : null}
       {size.width > 0 && mode === "view" ? renderLabelDragHandle() : null}
       {/* A shape's own name, if it has one - rendered inside its box so a
           technician doesn't need a separate floating label just to name it
@@ -1330,8 +1429,9 @@ function SiteMapCanvasInner({
             .map((a) => {
               const own = annotations.find((x) => x.id === a.id) ?? a;
               const live = draftCaption && draftCaption.id === a.id ? draftCaption : null;
-              const dx = live ? live.dx : own.labelDx ?? 0;
-              const dy = live ? live.dy : own.labelDy ?? 0;
+              const rest = captionOffset(own);
+              const dx = live ? live.dx : rest.dx;
+              const dy = live ? live.dy : rest.dy;
               const left = Math.min(Math.max((Math.min(a.x1, a.x2 ?? a.x1) + dx) * size.width + 6, 2), size.width - 40);
               const top = Math.min(Math.max((Math.min(a.y1, a.y2 ?? a.y1) + dy) * size.height + 4, 2), size.height - 22);
               // Drag a shape's name to wherever it reads best; it keeps its
@@ -1341,14 +1441,14 @@ function SiteMapCanvasInner({
                   key={`ann-caption-${a.id}`}
                   pointerEvents={mode === "view" ? "auto" : "none"}
                   style={[styles.shapeCaption, { left, top }]}
-                  onDrag={(ddx, ddy) => setDraftCaption({ id: a.id, dx: (own.labelDx ?? 0) + ddx / size.width, dy: (own.labelDy ?? 0) + ddy / size.height })}
+                  onDrag={(ddx, ddy) => setDraftCaption({ id: a.id, dx: rest.dx + ddx / size.width, dy: rest.dy + ddy / size.height })}
                   onDrop={async (ddx, ddy) => {
                     if (Math.abs(ddx) < 4 && Math.abs(ddy) < 4) {
                       setDraftCaption(null);
                       onAnnotationPress?.(a.id); // a tap selects the shape
                       return;
                     }
-                    const next = { dx: (own.labelDx ?? 0) + ddx / size.width, dy: (own.labelDy ?? 0) + ddy / size.height };
+                    const next = { dx: rest.dx + ddx / size.width, dy: rest.dy + ddy / size.height };
                     setDraftCaption({ id: a.id, ...next });
                     try {
                       await onCaptionChange?.(a.id, next);
@@ -1521,6 +1621,11 @@ export function SiteMapCanvas(
         ...(a.labelDy !== undefined ? { labelDy: a.labelDy * k } : {}),
       }))}
       grid={viewGrid}
+      dropPreview={
+        rest.dropPreview
+          ? { ...rest.dropPreview, x1: tx(rest.dropPreview.x1), y1: ty(rest.dropPreview.y1), x2: tx(rest.dropPreview.x2 ?? rest.dropPreview.x1), y2: ty(rest.dropPreview.y2 ?? rest.dropPreview.y1) }
+          : null
+      }
       onGridChange={(ng) =>
         rest.onGridChange?.(resolveGrid({ ...worldGrid, cell: ng.cell / k, ox: ng.ox / k + v.x, oy: ng.oy / k + v.y }))
       }

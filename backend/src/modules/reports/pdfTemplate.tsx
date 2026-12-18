@@ -6,7 +6,7 @@
 // checking); ReportData below stays fully typed and is what callers rely on.
 import { Document, Image, Line, Link, Page, Polygon, Rect, StyleSheet, Svg, Text, View } from "@react-pdf/renderer";
 import React from "react";
-import { CHECKLIST_CATEGORY_LABEL, formatFeet, gridFeet, resolveGrid } from "@pest-app/shared";
+import { CHECKLIST_CATEGORY_LABEL, captionOffset, formatFeet, gridFeet, resolveGrid, symbolDrawing } from "@pest-app/shared";
 import { BRAND, registerBrandFonts } from "../../lib/pdfBrand";
 import { CoverPage, SummaryPage, WelcomePage } from "./reportIntro";
 import { PageFrame, frameStyles } from "./reportFrame";
@@ -264,6 +264,8 @@ export interface ReportSiteMapAnnotation {
   label?: string;
   labelDx?: number;
   labelDy?: number;
+  symbol?: string;
+  rotation?: number;
 }
 
 // One per level in sketch mode ("Site Map — Exterior", "Site Map — 1st
@@ -532,6 +534,25 @@ export function InspectionReportDocument({ data }: { data: ReportData }) {
                   {panel.lines.map((l, i) => (
                     <Line key={`wall-${i}`} x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} stroke="#002255" strokeWidth={0.008} />
                   ))}
+                  {/* Symbols sit on the walls (a door opens one) and under issue marks. */}
+                  {panel.annotations.map((a, i) => {
+                    const x2 = a.x2 ?? a.x1;
+                    const y2 = a.y2 ?? a.y1;
+                    const drawing = a.symbol
+                      ? symbolDrawing(a.symbol, a.rotation ?? 0, { x: Math.min(a.x1, x2), y: Math.min(a.y1, y2), w: Math.abs(x2 - a.x1), h: Math.abs(y2 - a.y1) })
+                      : null;
+                    if (!drawing) return null;
+                    return (
+                      <React.Fragment key={`symbol-${i}`}>
+                        {drawing.masks.map((m, j) => (
+                          <Rect key={`mask-${j}`} x={m.x} y={m.y} width={m.w} height={m.h} fill="#FFFFFF" />
+                        ))}
+                        {drawing.lines.map((l, j) => (
+                          <Line key={`part-${j}`} x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} stroke={l.accent ? BRAND.blue : BRAND.navy} strokeWidth={l.heavy ? 0.005 : l.accent ? 0.004 : 0.002} />
+                        ))}
+                      </React.Fragment>
+                    );
+                  })}
                   {panel.arrows.map((a, i) => {
                     const start = { x: a.startX, y: a.startY };
                     const end = { x: a.endX, y: a.endY };
@@ -584,6 +605,7 @@ export function InspectionReportDocument({ data }: { data: ReportData }) {
                     }
                     const x2 = a.x2 ?? a.x1;
                     const y2 = a.y2 ?? a.y1;
+                    if (a.symbol) return null; // drawn under the issue marks, above
                     return (
                       <Rect
                         key={`annotation-${i}`}
@@ -614,8 +636,8 @@ export function InspectionReportDocument({ data }: { data: ReportData }) {
                       style={[
                         styles.siteMapShapeCaption,
                         {
-                          left: `${Math.min(Math.max((Math.min(a.x1, a.x2 ?? a.x1) + (a.labelDx ?? 0)) * 100 + 0.5, 0.5), 85)}%`,
-                          top: `${Math.min(Math.max((Math.min(a.y1, a.y2 ?? a.y1) + (a.labelDy ?? 0)) * 100 + 0.5, 0.5), 96)}%`,
+                          left: `${Math.min(Math.max((Math.min(a.x1, a.x2 ?? a.x1) + captionOffset(a).dx) * 100 + 0.5, 0.5), 85)}%`,
+                          top: `${Math.min(Math.max((Math.min(a.y1, a.y2 ?? a.y1) + captionOffset(a).dy) * 100 + 0.5, 0.5), 96)}%`,
                         },
                       ]}
                     >
@@ -693,47 +715,56 @@ export function InspectionReportDocument({ data }: { data: ReportData }) {
           </View>
         ) : null}
 
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>
-            Findings & Recommendations ({data.findings.length + data.standaloneRecommendations.length})
-          </Text>
-          {data.findings.length === 0 && data.standaloneRecommendations.length === 0 ? (
-            <Text style={styles.cardBody}>No findings or recommendations recorded.</Text>
-          ) : null}
-          {data.findings.some((f) => f.photoPaths.length > 0) ? <Text style={[styles.cardMeta, { marginBottom: 6 }]}>{TAP_HINT}</Text> : null}
-          {data.findings.map((f, i) => (
-            <View key={i} style={styles.card} wrap={false}>
-              <View style={styles.cardHeaderRow}>
-                <Text style={styles.cardTitle}>
-                  {f.ref} · {f.areaLocation}
-                  {f.locationDetail ? ` — ${f.locationDetail}` : ""}
-                </Text>
-                <Text style={severityStyle(f.severity)}>{severityOf(f.severity).label.toUpperCase()}</Text>
+        {(() => {
+          const entries = [
+            ...data.findings.map((f, i) => (
+              <View key={i} style={styles.card} wrap={false}>
+                <View style={styles.cardHeaderRow}>
+                  <Text style={styles.cardTitle}>
+                    {f.ref} · {f.areaLocation}
+                    {f.locationDetail ? ` — ${f.locationDetail}` : ""}
+                  </Text>
+                  <Text style={severityStyle(f.severity)}>{severityOf(f.severity).label.toUpperCase()}</Text>
+                </View>
+                {f.recommendation ? (
+                  <Text style={styles.cardMeta}>
+                    Recommendation priority: {plain(f.recommendation.priority)} · Status: {plain(f.recommendation.status)}
+                    {f.recommendation.deadline ? ` · Deadline: ${calendarDate(f.recommendation.deadline)}` : ""}
+                  </Text>
+                ) : null}
+                {f.carried ? <Text style={styles.cardMeta}>Still present since the previous inspection</Text> : null}
+                {f.description ? <Text style={styles.cardBody}>{f.description}</Text> : null}
+                {f.photoPaths.length > 0 ? <PhotoRow photos={f.photoPaths} /> : null}
               </View>
-              {f.recommendation ? (
-                <Text style={styles.cardMeta}>
-                  Recommendation priority: {plain(f.recommendation.priority)} · Status: {plain(f.recommendation.status)}
-                  {f.recommendation.deadline ? ` · Deadline: ${calendarDate(f.recommendation.deadline)}` : ""}
-                </Text>
-              ) : null}
-              {f.carried ? <Text style={styles.cardMeta}>Still present since the previous inspection</Text> : null}
-              {f.description ? <Text style={styles.cardBody}>{f.description}</Text> : null}
-              {f.photoPaths.length > 0 ? <PhotoRow photos={f.photoPaths} /> : null}
-            </View>
-          ))}
-          {data.standaloneRecommendations.map((r, i) => (
-            <View key={`r${i}`} style={styles.card} wrap={false}>
-              <View style={styles.cardHeaderRow}>
-                <Text style={styles.cardTitle}>{r.title}</Text>
-                <Text style={styles.cardMeta}>
-                  {plain(r.priority)} · {plain(r.status)}
-                </Text>
+            )),
+            ...data.standaloneRecommendations.map((r, i) => (
+              <View key={`r${i}`} style={styles.card} wrap={false}>
+                <View style={styles.cardHeaderRow}>
+                  <Text style={styles.cardTitle}>{r.title}</Text>
+                  <Text style={styles.cardMeta}>
+                    {plain(r.priority)} · {plain(r.status)}
+                  </Text>
+                </View>
+                {r.description ? <Text style={styles.cardBody}>{r.description}</Text> : null}
+                {r.deadline ? <Text style={styles.cardMeta}>Deadline: {calendarDate(r.deadline)}</Text> : null}
               </View>
-              {r.description ? <Text style={styles.cardBody}>{r.description}</Text> : null}
-              {r.deadline ? <Text style={styles.cardMeta}>Deadline: {calendarDate(r.deadline)}</Text> : null}
+            )),
+          ];
+          return (
+            <View style={styles.section}>
+              {/* The heading stays with the first entry, never alone at the foot of a page. */}
+              <View wrap={false}>
+                <Text style={styles.sectionTitle}>
+                  Findings & Recommendations ({data.findings.length + data.standaloneRecommendations.length})
+                </Text>
+                {entries.length === 0 ? <Text style={styles.cardBody}>No findings or recommendations recorded.</Text> : null}
+                {data.findings.some((f) => f.photoPaths.length > 0) ? <Text style={[styles.cardMeta, { marginBottom: 6 }]}>{TAP_HINT}</Text> : null}
+                {entries[0]}
+              </View>
+              {entries.slice(1)}
             </View>
-          ))}
-        </View>
+          );
+        })()}
 
         {data.followUpDate ? (
           <View style={styles.section} wrap={false}>
