@@ -6,7 +6,7 @@
 // copy of the app shows a named box. The drawing is defined here once, as straight
 // lines in a unit square, so the app and the PDF draw exactly the same thing.
 
-export type SiteMapSymbolId = "front_door" | "stairs" | "attic_access" | "garage";
+export type SiteMapSymbolId = "front_door" | "stairs" | "attic_access" | "garage" | "ac_unit" | "electric_panel" | "vent";
 
 export interface SiteMapSymbolDef {
   id: SiteMapSymbolId;
@@ -21,6 +21,9 @@ export const SITE_MAP_SYMBOLS: SiteMapSymbolDef[] = [
   { id: "stairs", name: "Stairs", width: 0.11, height: 0.15 },
   { id: "attic_access", name: "Attic Access", width: 0.11, height: 0.11 },
   { id: "garage", name: "Garage", width: 0.22, height: 0.14 },
+  { id: "ac_unit", name: "AC Unit", width: 0.09, height: 0.09 },
+  { id: "electric_panel", name: "Electric Panel", width: 0.07, height: 0.1 },
+  { id: "vent", name: "Vent", width: 0.09, height: 0.09 },
 ];
 
 export const siteMapSymbol = (id: string | null | undefined) => SITE_MAP_SYMBOLS.find((s) => s.id === id) ?? null;
@@ -40,6 +43,23 @@ function dashed(point: (t: number) => [number, number], dashes: number): Line[] 
   });
 }
 const straight = (ax: number, ay: number, bx: number, by: number, dashes: number) => dashed((t) => [ax + (bx - ax) * t, ay + (by - ay) * t], dashes);
+
+// A circle drawn as short straight sides.
+const ring = (r: number, sides = 20): Line[] =>
+  Array.from({ length: sides }, (_, i) => {
+    const at = (n: number): [number, number] => [0.5 + r * Math.cos((n / sides) * 2 * Math.PI), 0.5 + r * Math.sin((n / sides) * 2 * Math.PI)];
+    return ink(...at(i), ...at(i + 1));
+  });
+
+// Six arms from the middle, each with a small fork near its tip.
+const snowflake = (): Line[] =>
+  Array.from({ length: 6 }, (_, i) => {
+    const angle = (i * Math.PI) / 3 - Math.PI / 2;
+    const at = (r: number, a = angle): [number, number] => [0.5 + r * Math.cos(a), 0.5 + r * Math.sin(a)];
+    return [blue(0.5, 0.5, ...at(0.3)), blue(...at(0.18), ...at(0.27, angle - 0.36)), blue(...at(0.18), ...at(0.27, angle + 0.36))];
+  }).flat();
+
+const bolt = (x1: number, y1: number, x2: number, y2: number): Line => ({ x1, y1, x2, y2, accent: true, heavy: true });
 
 // `masks` are painted white first: only the front door needs one, to open the wall it sits in.
 const DRAWINGS: Record<SiteMapSymbolId, { masks: Box[]; lines: Line[] }> = {
@@ -73,6 +93,27 @@ const DRAWINGS: Record<SiteMapSymbolId, { masks: Box[]; lines: Line[] }> = {
   garage: {
     masks: [],
     lines: [...outline(), ...[1, 2, 3, 4].map((i) => ink(0, i / 5, 1, i / 5))],
+  },
+  ac_unit: {
+    masks: [],
+    lines: [...outline(), ...ring(0.39), ...snowflake()],
+  },
+  electric_panel: {
+    masks: [],
+    lines: [...outline(), bolt(0.68, 0.14, 0.32, 0.55), bolt(0.32, 0.55, 0.66, 0.47), bolt(0.66, 0.47, 0.3, 0.88)],
+  },
+  // A framed grille: slats either side of a middle bar.
+  vent: {
+    masks: [],
+    lines: [
+      ...outline(),
+      ink(0.14, 0.14, 0.86, 0.14),
+      ink(0.86, 0.14, 0.86, 0.86),
+      ink(0.86, 0.86, 0.14, 0.86),
+      ink(0.14, 0.86, 0.14, 0.14),
+      ink(0.5, 0.14, 0.5, 0.86),
+      ...[1, 2, 3, 4, 5].map((i) => blue(0.14, 0.14 + i * 0.12, 0.86, 0.14 + i * 0.12)),
+    ],
   },
 };
 

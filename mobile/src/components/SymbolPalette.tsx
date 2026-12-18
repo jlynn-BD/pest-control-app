@@ -103,7 +103,7 @@ function PaletteItem({ id, name, ...props }: Props & { id: SiteMapSymbolId; name
     >
       <View pointerEvents="none" style={styles.inner}>
         <Icon id={id} />
-        <Text style={styles.name} numberOfLines={1}>
+        <Text style={styles.name} numberOfLines={2}>
           {name}
         </Text>
       </View>
@@ -127,9 +127,10 @@ export function SymbolPalette(props: Props) {
 const styles = StyleSheet.create({
   palette: { marginTop: 10, marginBottom: 10, zIndex: 10 },
   title: { fontSize: 12, fontWeight: "600", color: colors.textMuted, marginBottom: 6 },
-  row: { flexDirection: "row", gap: 8 },
-  item: { flex: 1, minWidth: 0, borderRadius: 12, borderWidth: 1.5, borderColor: colors.primary, backgroundColor: colors.card, paddingVertical: 6, paddingHorizontal: 2 },
+  // Four to a row, so each stays big enough to press on a phone.
+  row: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  item: { width: "22.6%", borderRadius: 12, borderWidth: 1.5, borderColor: colors.primary, backgroundColor: colors.card, paddingVertical: 6, paddingHorizontal: 2 },
   inner: { alignItems: "center", gap: 2 },
   carried: { opacity: 0.85, zIndex: 20 },
-  name: { fontSize: 11, fontWeight: "700", color: colors.text },
+  name: { fontSize: 11, fontWeight: "700", color: colors.text, textAlign: "center" },
 });
