@@ -4,10 +4,11 @@
 // conflict across the two copies at the type level only. Runtime is
 // unaffected (this file runs through tsx, which strips types without
 // checking); ReportData below stays fully typed and is what callers rely on.
-import { Document, Image, Line, Link, Page, Polygon, Rect, StyleSheet, Svg, Text, View } from "@react-pdf/renderer";
+import { Document, Image, Link, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
 import React from "react";
-import { CHECKLIST_CATEGORY_LABEL, captionOffset, formatFeet, isFlaggedStatus, gridFeet, resolveGrid, symbolDrawing } from "@pest-app/shared";
+import { CHECKLIST_CATEGORY_LABEL, isFlaggedStatus } from "@pest-app/shared";
 import { BRAND, registerBrandFonts } from "../../lib/pdfBrand";
+import { CustomerInfoPage, InspectionReportPages } from "./reportForms";
 import { CoverPage, SummaryPage, WelcomePage } from "./reportIntro";
 import { PageFrame, frameStyles } from "./reportFrame";
 import { NO_DETAILS, seeAlso } from "./reportWording";
@@ -50,55 +51,6 @@ const styles = StyleSheet.create({
   seeAlso: { fontSize: 8, color: "#51668A", marginTop: 2, marginLeft: 14 },
   checklistStatus: { width: 96, fontSize: 7.5, fontWeight: 700, textAlign: "center", borderRadius: 7, paddingVertical: 2 },
   checklistNotes: { fontSize: 9, color: "#2C4068", marginTop: 3, marginLeft: 6, paddingLeft: 6, borderLeftWidth: 2, borderLeftColor: "#D9E3F0" },
-  // Fixed at 540x540pt (7.5in x 7.5in at 72pt/in) to match a real printed
-  // quad-ruled sketch page, not stretched to fill the column - see
-  // gridLines() below for the 13.5pt minor / 67.5pt major square spacing.
-  siteMapBox: { width: 540, height: 540, position: "relative", borderWidth: 1, borderColor: "#D9E3F0", borderRadius: 4, overflow: "hidden", backgroundColor: "#FFFFFF" },
-  siteMapImage: { position: "absolute", top: 0, left: 0, width: "100%", height: "100%", objectFit: "cover" },
-  siteMapLabel: {
-    position: "absolute",
-    width: 24,
-    textAlign: "center",
-    fontSize: 8.5,
-    fontWeight: 700,
-    backgroundColor: "rgba(255,255,255,0.9)",
-    borderRadius: 3,
-    borderWidth: 1,
-    padding: 2,
-  },
-  // A length (wall or dimension line) printed beside its line.
-  siteMapLength: {
-    position: "absolute",
-    fontSize: 7.5,
-    fontWeight: 700,
-    backgroundColor: "rgba(255,255,255,0.93)",
-    borderRadius: 6,
-    paddingVertical: 1,
-    paddingHorizontal: 4,
-    borderWidth: 0.75,
-  },
-  siteMapShapeCaption: {
-    position: "absolute",
-    fontSize: 8,
-    fontWeight: 700,
-    color: "#002255",
-    backgroundColor: "rgba(255,255,255,0.9)",
-    borderRadius: 2,
-    paddingVertical: 1,
-    paddingHorizontal: 3,
-  },
-  siteMapStructureLabel: {
-    position: "absolute",
-    fontSize: 8,
-    fontWeight: 700,
-    color: "#007A66",
-    backgroundColor: "#E6F1FF",
-    borderRadius: 3,
-    borderWidth: 1,
-    borderColor: "#007A66",
-    paddingVertical: 1,
-    paddingHorizontal: 4,
-  },
   photoRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 6 },
   // "cover" crops a photo to the square instead of squashing it out of shape.
   photo: { width: 90, height: 90, borderRadius: 4, objectFit: "cover" },
@@ -132,87 +84,6 @@ const CHECKLIST_STATUS: Record<string, { label: string; color: string; backgroun
 };
 const checklistStatus = (status: string) => CHECKLIST_STATUS[status] ?? { label: status.replace(/_/g, " "), color: "#51668A", backgroundColor: "#EEF2F8" };
 
-
-const SEVERITY_ARROW_COLOR: Record<string, string> = {
-  LOW: "#007A66",
-  MEDIUM: "#A85400",
-  HIGH: "#C0392B",
-  CRITICAL: "#C0392B",
-};
-
-// Same construction as the mobile ArrowCanvas's arrowHeadPoints, but
-// operating directly in the site map's normalized 0-1 coordinate space
-// (matches the Svg's viewBox below) instead of on-screen pixels.
-function arrowHeadPoints(start: { x: number; y: number }, end: { x: number; y: number }, size = 0.02): string {
-  const angle = Math.atan2(end.y - start.y, end.x - start.x);
-  const spread = Math.PI / 7;
-  const p2 = { x: end.x - size * Math.cos(angle - spread), y: end.y - size * Math.sin(angle - spread) };
-  const p3 = { x: end.x - size * Math.cos(angle + spread), y: end.y - size * Math.sin(angle + spread) };
-  return `${end.x},${end.y} ${p2.x},${p2.y} ${p3.x},${p3.y}`;
-}
-
-// Graph-paper background for properties with no uploaded photo, so a
-// freehand structure sketch (walls drawn straight in the app) still reads
-// as a deliberate diagram rather than lines floating on blank white.
-//
-// Matches a real printed quad-ruled sketch page: the siteMapBox is a fixed
-// 540x540pt (7.5in x 7.5in). Minor squares are 13.5pt (3/16in) - 40 per
-// side - with every 5th line drawn heavier to form 67.5pt (15/16in, ~0.94in)
-// major squares, 8 per side. Lines are computed here in the same 0-1
-// normalized space as everything else in the Svg (viewBox="0 0 1 1"), so
-// 1/40 and 1/8 stand in for 13.5pt and 67.5pt respectively.
-const GRID_MINOR_DIVISIONS = 40;
-const GRID_MAJOR_EVERY = 5; // every 5th minor line is a major line (40/5 = 8 major squares/side)
-
-// `grid` is the level's own grid (square size and shift) - the standard one
-// when it never changed it. Every 5th line is heavier, counted from the grid's
-// own origin.
-function gridLines(grid = resolveGrid(null)): { minor: { x1: number; y1: number; x2: number; y2: number }[]; major: { x1: number; y1: number; x2: number; y2: number }[] } {
-  const minor: { x1: number; y1: number; x2: number; y2: number }[] = [];
-  const major: { x1: number; y1: number; x2: number; y2: number }[] = [];
-  // The grid has no edge: lines are laid out across the whole page whatever
-  // the grid's origin, and thinned out when the squares get tiny.
-  const isMajor = (i: number) => ((i % GRID_MAJOR_EVERY) + GRID_MAJOR_EVERY) % GRID_MAJOR_EVERY === 0;
-  const cellPt = grid.cell * 540;
-  const drawMinor = cellPt >= 3;
-  const drawMajor = cellPt * GRID_MAJOR_EVERY >= 4;
-  for (let i = Math.ceil(-grid.ox / grid.cell - 1e-9), n = 0; grid.ox + i * grid.cell < 1 - 1e-6 && n < 400; i++, n++) {
-    const t = grid.ox + i * grid.cell;
-    if (t <= 1e-6) continue;
-    if (isMajor(i) ? drawMajor : drawMinor) (isMajor(i) ? major : minor).push({ x1: t, y1: 0, x2: t, y2: 1 });
-  }
-  for (let i = Math.ceil(-grid.oy / grid.cell - 1e-9), n = 0; grid.oy + i * grid.cell < 1 - 1e-6 && n < 400; i++, n++) {
-    const t = grid.oy + i * grid.cell;
-    if (t <= 1e-6) continue;
-    if (isMajor(i) ? drawMajor : drawMinor) (isMajor(i) ? major : minor).push({ x1: 0, y1: t, x2: 1, y2: t });
-  }
-  return { minor, major };
-}
-
-// Where a length tag goes (box is a fixed 540pt square): beside the middle of
-// the line, on its upper side, kept on the page. Returns null for lines too
-// short to label.
-function lengthTagPosition(x1: number, y1: number, x2: number, y2: number, text: string): { left: number; top: number } | null {
-  const BOX = 540;
-  const px1 = x1 * BOX;
-  const py1 = y1 * BOX;
-  const px2 = x2 * BOX;
-  const py2 = y2 * BOX;
-  const len = Math.hypot(px2 - px1, py2 - py1);
-  if (len < 28) return null;
-  let nx = -(py2 - py1) / len;
-  let ny = (px2 - px1) / len;
-  if (ny > 0 || (ny === 0 && nx < 0)) {
-    nx = -nx;
-    ny = -ny;
-  }
-  const w = text.length * 4.6 + 10;
-  // Far enough to the side that the tag clears the line, whichever way it runs.
-  const d = 4 + (w / 2) * Math.abs(nx) + 7 * Math.abs(ny);
-  const cx = (px1 + px2) / 2 + nx * d;
-  const cy = (py1 + py2) / 2 + ny * d;
-  return { left: Math.min(Math.max(cx - w / 2, 2), BOX - w - 2), top: Math.min(Math.max(cy - 6, 2), BOX - 16) };
-}
 
 export interface ReportChecklistItem {
   // Neutral title ("Exterior Entry Points"), never the checklist statement.
@@ -297,34 +168,6 @@ export interface ReportSiteMapPanel {
   view?: import("@pest-app/shared").SiteMapView;
 }
 
-// The sheet has no edge, so a drawing can run past the original square. The
-// page shows a window onto it: everything is shifted and scaled into the
-// page's own 0-1 square here, so the drawing code below never needs to know.
-// With the default view this returns the panel unchanged in effect.
-function transformPanel(panel: ReportSiteMapPanel): ReportSiteMapPanel {
-  const v = panel.view ?? { x: 0, y: 0, zoom: 1 };
-  const k = v.zoom;
-  const tx = (n: number) => (n - v.x) * k;
-  const ty = (n: number) => (n - v.y) * k;
-  const g = resolveGrid(panel.grid);
-  return {
-    ...panel,
-    grid: { ...g, cell: g.cell * k, ox: (g.ox - v.x) * k, oy: (g.oy - v.y) * k },
-    lines: panel.lines.map((l) => ({ ...l, x1: tx(l.x1), y1: ty(l.y1), x2: tx(l.x2), y2: ty(l.y2) })),
-    labels: panel.labels.map((l) => ({ ...l, x: tx(l.x), y: ty(l.y) })),
-    annotations: panel.annotations.map((a) => ({
-      ...a,
-      x1: tx(a.x1),
-      y1: ty(a.y1),
-      ...(a.x2 !== undefined ? { x2: tx(a.x2) } : {}),
-      ...(a.y2 !== undefined ? { y2: ty(a.y2) } : {}),
-      ...(a.labelDx !== undefined ? { labelDx: a.labelDx * k } : {}),
-      ...(a.labelDy !== undefined ? { labelDy: a.labelDy * k } : {}),
-    })),
-    arrows: panel.arrows.map((a) => ({ ...a, startX: tx(a.startX), startY: ty(a.startY), endX: tx(a.endX), endY: ty(a.endY) })),
-  };
-}
-
 export interface ReportFinding {
   ref: string;
   areaLocation: string;
@@ -371,10 +214,24 @@ export interface ReportSignature {
   imagePath: ReportImage | null;
 }
 
+export interface ReportAddress {
+  street: string;
+  city: string;
+  state: string;
+  postalCode: string;
+}
+
 export interface ReportData {
   inspectionId: string;
   customerName: string;
+  customerEmail: string | null;
+  customerPhone: string | null;
   propertyAddress: string;
+  // The same address in parts, for the form pages.
+  serviceAddress: ReportAddress;
+  // Null when no separate billing address is on file.
+  billingAddress: ReportAddress | null;
+  squareFootage: number | null;
   technicianName: string;
   status: string;
   startedAt: string | null;
@@ -473,7 +330,9 @@ export function InspectionReportDocument({ data }: { data: ReportData }) {
     <Document>
       <CoverPage data={data} />
       <WelcomePage data={data} />
+      <CustomerInfoPage data={data} />
       <SummaryPage data={data} />
+      <InspectionReportPages data={data} />
       <Page size="LETTER" style={frameStyles.page}>
         <PageFrame data={data} />
         {data.previousInspection ? (
@@ -499,183 +358,6 @@ export function InspectionReportDocument({ data }: { data: ReportData }) {
             <PhotoRow photos={data.propertyPhotos} />
           </View>
         ) : null}
-
-        {data.siteMapPanels.map((rawPanel, pi) => {
-          const panel = transformPanel(rawPanel);
-          // Already in the page's own units (see transformPanel).
-          const gridDef = panel.grid;
-          const grid = gridLines(gridDef);
-          const lengthTags = [
-            ...(gridDef.showLengths ? panel.lines.map((l) => ({ x1: l.x1, y1: l.y1, x2: l.x2, y2: l.y2, color: "#002255" })) : []),
-            ...panel.annotations
-              .filter((a) => a.type === "measure")
-              .map((a) => ({ x1: a.x1, y1: a.y1, x2: a.x2 ?? a.x1, y2: a.y2 ?? a.y1, color: a.color })),
-          ]
-            .map((t) => {
-              // The PDF's built-in font has no prime marks, so plain ' and " are used.
-              const text = formatFeet(gridFeet(gridDef, t.x2 - t.x1, t.y2 - t.y1)).replace(/\u2032/g, "'").replace(/\u2033/g, '"');
-              return { ...t, text, pos: lengthTagPosition(t.x1, t.y1, t.x2, t.y2, text) };
-            })
-            .filter((t) => t.pos);
-          return (
-            <View style={styles.section} key={`site-map-${pi}`} wrap={false}>
-              <Text style={styles.sectionTitle}>{panel.title}</Text>
-              <View style={styles.siteMapBox}>
-                {panel.imagePath ? <Image src={{ data: panel.imagePath.data, format: panel.imagePath.format }} style={styles.siteMapImage} /> : null}
-                <Svg width="100%" height="100%" viewBox="0 0 1 1" preserveAspectRatio="none" style={{ position: "absolute", top: 0, left: 0 }}>
-                  {!panel.imagePath ? (
-                    <>
-                      {grid.minor.map((g, i) => (
-                        <Line key={`grid-minor-${i}`} x1={g.x1} y1={g.y1} x2={g.x2} y2={g.y2} stroke="#D9E3F0" strokeWidth={0.0007} />
-                      ))}
-                      {grid.major.map((g, i) => (
-                        <Line key={`grid-major-${i}`} x1={g.x1} y1={g.y1} x2={g.x2} y2={g.y2} stroke="#B6C4D8" strokeWidth={0.0016} />
-                      ))}
-                    </>
-                  ) : null}
-                  {panel.lines.map((l, i) => (
-                    <Line key={`wall-${i}`} x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} stroke="#002255" strokeWidth={0.008} />
-                  ))}
-                  {/* Symbols sit on the walls (a door opens one) and under issue marks. */}
-                  {panel.annotations.map((a, i) => {
-                    const x2 = a.x2 ?? a.x1;
-                    const y2 = a.y2 ?? a.y1;
-                    const drawing = a.symbol
-                      ? symbolDrawing(a.symbol, a.rotation ?? 0, { x: Math.min(a.x1, x2), y: Math.min(a.y1, y2), w: Math.abs(x2 - a.x1), h: Math.abs(y2 - a.y1) })
-                      : null;
-                    if (!drawing) return null;
-                    return (
-                      <React.Fragment key={`symbol-${i}`}>
-                        {drawing.masks.map((m, j) => (
-                          <Rect key={`mask-${j}`} x={m.x} y={m.y} width={m.w} height={m.h} fill="#FFFFFF" />
-                        ))}
-                        {drawing.lines.map((l, j) => (
-                          <Line key={`part-${j}`} x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} stroke={l.accent ? BRAND.blue : BRAND.navy} strokeWidth={l.heavy ? 0.005 : l.accent ? 0.004 : 0.002} />
-                        ))}
-                      </React.Fragment>
-                    );
-                  })}
-                  {panel.arrows.map((a, i) => {
-                    const start = { x: a.startX, y: a.startY };
-                    const end = { x: a.endX, y: a.endY };
-                    const color = SEVERITY_ARROW_COLOR[a.severity] ?? "#002255";
-                    return (
-                      <React.Fragment key={`arrow-${i}`}>
-                        <Line x1={start.x} y1={start.y} x2={end.x} y2={end.y} stroke={color} strokeWidth={0.006} />
-                        <Polygon points={arrowHeadPoints(start, end)} fill={color} />
-                      </React.Fragment>
-                    );
-                  })}
-                  {/* Lightweight X-mark/arrow/shape annotations - see
-                      SiteMapAnnotation in shared/types. Coordinates are
-                      already normalized 0-1, same as everything else in
-                      this Svg (viewBox="0 0 1 1"). */}
-                  {panel.annotations.map((a, i) => {
-                    if (a.type === "x") {
-                      const r = 0.012;
-                      return (
-                        <React.Fragment key={`annotation-${i}`}>
-                          <Line x1={a.x1 - r} y1={a.y1 - r} x2={a.x1 + r} y2={a.y1 + r} stroke={a.color} strokeWidth={0.006} />
-                          <Line x1={a.x1 - r} y1={a.y1 + r} x2={a.x1 + r} y2={a.y1 - r} stroke={a.color} strokeWidth={0.006} />
-                        </React.Fragment>
-                      );
-                    }
-                    if (a.type === "measure") {
-                      // A dimension line: the line with a short tick at each end.
-                      const x2 = a.x2 ?? a.x1;
-                      const y2 = a.y2 ?? a.y1;
-                      const len = Math.hypot(x2 - a.x1, y2 - a.y1) || 1;
-                      const tx = (-(y2 - a.y1) / len) * 0.012;
-                      const ty = ((x2 - a.x1) / len) * 0.012;
-                      return (
-                        <React.Fragment key={`annotation-${i}`}>
-                          <Line x1={a.x1} y1={a.y1} x2={x2} y2={y2} stroke={a.color} strokeWidth={0.004} />
-                          <Line x1={a.x1 - tx} y1={a.y1 - ty} x2={a.x1 + tx} y2={a.y1 + ty} stroke={a.color} strokeWidth={0.004} />
-                          <Line x1={x2 - tx} y1={y2 - ty} x2={x2 + tx} y2={y2 + ty} stroke={a.color} strokeWidth={0.004} />
-                        </React.Fragment>
-                      );
-                    }
-                    if (a.type === "arrow") {
-                      const start = { x: a.x1, y: a.y1 };
-                      const end = { x: a.x2 ?? a.x1, y: a.y2 ?? a.y1 };
-                      return (
-                        <React.Fragment key={`annotation-${i}`}>
-                          <Line x1={start.x} y1={start.y} x2={end.x} y2={end.y} stroke={a.color} strokeWidth={0.005} />
-                          <Polygon points={arrowHeadPoints(start, end)} fill={a.color} />
-                        </React.Fragment>
-                      );
-                    }
-                    const x2 = a.x2 ?? a.x1;
-                    const y2 = a.y2 ?? a.y1;
-                    if (a.symbol) return null; // drawn under the issue marks, above
-                    return (
-                      <Rect
-                        key={`annotation-${i}`}
-                        x={Math.min(a.x1, x2)}
-                        y={Math.min(a.y1, y2)}
-                        width={Math.abs(x2 - a.x1)}
-                        height={Math.abs(y2 - a.y1)}
-                        stroke={a.color}
-                        strokeWidth={0.004}
-                        fill={a.color}
-                        fillOpacity={0.15}
-                      />
-                    );
-                  })}
-                </Svg>
-                {/* Distances: dimension lines always, walls when the level shows lengths. */}
-                {lengthTags.map((t, i) => (
-                  <Text key={`length-${i}`} style={[styles.siteMapLength, { left: t.pos.left, top: t.pos.top, color: t.color, borderColor: t.color }]}>
-                    {t.text}
-                  </Text>
-                ))}
-                {/* The names given to shapes, in the shape's top-left corner like on screen. */}
-                {panel.annotations
-                  .filter((a) => a.type === "rect" && a.label)
-                  .map((a, i) => (
-                    <Text
-                      key={`shape-caption-${i}`}
-                      style={[
-                        styles.siteMapShapeCaption,
-                        {
-                          left: `${Math.min(Math.max((Math.min(a.x1, a.x2 ?? a.x1) + captionOffset(a).dx) * 100 + 0.5, 0.5), 85)}%`,
-                          top: `${Math.min(Math.max((Math.min(a.y1, a.y2 ?? a.y1) + captionOffset(a).dy) * 100 + 0.5, 0.5), 96)}%`,
-                        },
-                      ]}
-                    >
-                      {a.label}
-                    </Text>
-                  ))}
-                {panel.labels.map((l, i) => (
-                  <Text
-                    key={`structure-label-${i}`}
-                    style={[
-                      styles.siteMapStructureLabel,
-                      { left: `${Math.min(Math.max(l.x * 100 - 5, 1), 85)}%`, top: `${Math.min(Math.max(l.y * 100 - 3, 1), 94)}%` },
-                    ]}
-                  >
-                    {l.text}
-                  </Text>
-                ))}
-                {panel.arrows.map((a, i) => (
-                  <Text
-                    key={`arrow-label-${i}`}
-                    style={[
-                      styles.siteMapLabel,
-                      {
-                        left: `${Math.min(Math.max(a.startX * 100 - 2, 1), 94)}%`,
-                        top: `${Math.min(Math.max(a.startY * 100 - 2, 1), 95)}%`,
-                        borderColor: SEVERITY_ARROW_COLOR[a.severity] ?? "#002255",
-                      },
-                    ]}
-                  >
-                    {a.label}
-                  </Text>
-                ))}
-              </View>
-            </View>
-          );
-        })}
 
         {data.checklistSections.map((section, si) => (
           <View style={styles.section} key={si}>

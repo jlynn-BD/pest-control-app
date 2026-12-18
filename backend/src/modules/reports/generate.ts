@@ -261,6 +261,23 @@ export async function buildReportData(inspectionId: string): Promise<ReportData>
   const report: ReportData = {
     inspectionId: inspection.id,
     customerName: inspection.customer.name,
+    customerEmail: inspection.customer.email,
+    customerPhone: inspection.customer.phone,
+    serviceAddress: {
+      street: [inspection.property.addressLine1, inspection.property.addressLine2].filter(Boolean).join(", "),
+      city: inspection.property.city,
+      state: inspection.property.state,
+      postalCode: inspection.property.postalCode,
+    },
+    billingAddress: inspection.customer.billingAddressLine1
+      ? {
+          street: [inspection.customer.billingAddressLine1, inspection.customer.billingAddressLine2].filter(Boolean).join(", "),
+          city: inspection.customer.city ?? "",
+          state: inspection.customer.state ?? "",
+          postalCode: inspection.customer.postalCode ?? "",
+        }
+      : null,
+    squareFootage: inspection.property.squareFootage,
     propertyAddress: `${inspection.property.addressLine1}, ${inspection.property.city}, ${inspection.property.state} ${inspection.property.postalCode}`,
     technicianName: `${inspection.technician.firstName} ${inspection.technician.lastName}`,
     status: inspection.status,
