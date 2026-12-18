@@ -1,7 +1,7 @@
 // @ts-nocheck -- same duplicate @types/react clash as pdfTemplate.tsx (see there).
 // The form-style pages: Customer Information, the Map Legend, and the Inspection
 // Report (the customer's details and the site map together, one page per mapped level).
-import { Line as SvgLine, Page, Polygon, Rect, StyleSheet, Svg, Text, View } from "@react-pdf/renderer";
+import { Line as SvgLine, Page, Rect, StyleSheet, Svg, Text, View } from "@react-pdf/renderer";
 import React from "react";
 import { resolveGrid, SITE_MAP_SYMBOLS, symbolDrawing } from "@pest-app/shared";
 import { BRAND } from "../../lib/pdfBrand";
@@ -126,29 +126,6 @@ function SymbolIcon({ id, width, height }: { id: string; width: number; height: 
   );
 }
 
-// An issue mark as it appears on the map: a line with its arrow head.
-function ArrowIcon({ color }: { color: string }) {
-  return (
-    <Svg width={42} height={42} viewBox="0 0 42 42">
-      <SvgLine x1={31} y1={11} x2={15} y2={27} stroke={color} strokeWidth={3} />
-      <Polygon points="10,32 13,21 21,29" fill={color} />
-    </Svg>
-  );
-}
-
-const WallIcon = () => (
-  <Svg width={42} height={42} viewBox="0 0 42 42">
-    <SvgLine x1={6} y1={21} x2={36} y2={21} stroke={BRAND.navy} strokeWidth={4} />
-  </Svg>
-);
-
-const CrossIcon = () => (
-  <Svg width={42} height={42} viewBox="0 0 42 42">
-    <SvgLine x1={13} y1={13} x2={29} y2={29} stroke="#C0392B" strokeWidth={3} />
-    <SvgLine x1={13} y1={29} x2={29} y2={13} stroke="#C0392B" strokeWidth={3} />
-  </Svg>
-);
-
 function LegendEntry({ name, children }: { name: string; children: React.ReactNode }) {
   return (
     <View style={s.legendEntry} wrap={false}>
@@ -172,21 +149,6 @@ export function MapLegendPage({ data }: { data: ReportData }) {
               <SymbolIcon id={symbol.id} width={symbol.width} height={symbol.height} />
             </LegendEntry>
           ))}
-        </View>
-        <Text style={s.subhead}>Inspection marks</Text>
-        <View style={s.legendGrid}>
-          <LegendEntry name="Needs Attention">
-            <ArrowIcon color="#C0392B" />
-          </LegendEntry>
-          <LegendEntry name="Medium">
-            <ArrowIcon color="#A85400" />
-          </LegendEntry>
-          <LegendEntry name="Marked Spot">
-            <CrossIcon />
-          </LegendEntry>
-          <LegendEntry name="Wall">
-            <WallIcon />
-          </LegendEntry>
         </View>
       </View>
     </Page>
