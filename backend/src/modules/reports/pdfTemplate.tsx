@@ -8,6 +8,7 @@ import { Document, Image, Link, Page, StyleSheet, Text, View } from "@react-pdf/
 import React from "react";
 import { CHECKLIST_CATEGORY_LABEL, isFlaggedStatus } from "@pest-app/shared";
 import { BRAND, registerBrandFonts } from "../../lib/pdfBrand";
+import { ServicesPage, WhyChooseUsPage } from "./reportClosing";
 import { CustomerInfoPage, InspectionReportPages, MapLegendPage } from "./reportForms";
 import { CoverPage, SummaryPage, WelcomePage } from "./reportIntro";
 import { PageFrame, frameStyles } from "./reportFrame";
@@ -495,6 +496,8 @@ export function InspectionReportDocument({ data }: { data: ReportData }) {
           </View>
         ) : null}
       </Page>
+      <ServicesPage data={data} />
+      <WhyChooseUsPage data={data} />
     </Document>
   );
 }
