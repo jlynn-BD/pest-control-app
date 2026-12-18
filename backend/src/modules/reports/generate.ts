@@ -6,6 +6,7 @@ import { generateId } from "../../lib/id";
 import { prisma } from "../../lib/prisma";
 import { storage } from "../../lib/storage";
 import { HttpError } from "../../middleware/error-handler";
+import { areaLetter, categoryOfLevel, issueTitle, topicTitle } from "./reportWording";
 import { InspectionReportDocument, ReportData, ReportImage, ReportSiteMapAnnotation, ReportSiteMapLabel, ReportSiteMapLine } from "./pdfTemplate";
 
 const MEDIA_PREFIX = "/api/media/file/";
@@ -70,7 +71,7 @@ export async function buildReportData(inspectionId: string): Promise<ReportData>
       property: true,
       customer: true,
       technician: true,
-      findings: { where: { deletedAt: null }, include: { photos: true } },
+      findings: { where: { deletedAt: null }, include: { photos: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
       recommendations: { where: { deletedAt: null } },
       signatures: true,
       followUpsFrom: { orderBy: { createdAt: "desc" }, take: 1 },
@@ -83,6 +84,27 @@ export async function buildReportData(inspectionId: string): Promise<ReportData>
     },
   });
   if (!inspection) throw new HttpError(404, "Inspection not found");
+
+  // The neutral title for every checklist item: the report never prints the statement
+  // itself (see reportWording.ts).
+  const templateItems = await prisma.templateItem.findMany({ include: { section: true } });
+  const titleByPrompt = new Map(templateItems.map((i) => [i.prompt.trim(), topicTitle(i.section.category, i.section.name)]));
+  const titleOf = (r: (typeof inspection.checklistResponses)[number]) => topicTitle(r.templateItem.section.category, r.templateItem.section.name);
+
+  // Every issue gets a reference (E1, E2, B1...) that ties together the checklist, the
+  // site map, the findings list and the photos. Numbered by area, in the order found.
+  const levels = inspection.property.siteMapSketch ? visibleSketch(parseRawSketch(inspection.property.siteMapSketch)).levels : [];
+  const counts = new Map<string, number>();
+  const issueInfo = new Map<string, { ref: string; title: string; mapTitle: string | null }>();
+  for (const f of inspection.findings) {
+    const response = inspection.checklistResponses.find((r) => r.id === f.checklistResponseId);
+    const level = levels.find((l) => l.id === f.siteMapLevel);
+    const letter = areaLetter(response?.templateItem.section.category ?? categoryOfLevel(level?.name));
+    counts.set(letter, (counts.get(letter) ?? 0) + 1);
+    const onMap = f.floorPlanX != null && f.floorPlanY != null && f.siteMapArrowStartX != null && f.siteMapArrowStartY != null;
+    const mapTitle = !onMap ? null : inspection.property.siteMapImageUrl ? "Site Map" : level ? `Site Map — ${level.name}` : null;
+    issueInfo.set(f.id, { ref: `${letter}${counts.get(letter)}`, title: issueTitle(f.areaLocation, response && titleOf(response), titleByPrompt), mapTitle });
+  }
 
   // Follow-up inspection: what the earlier inspection found, to say which issues remain.
   const carried = parseCarriedIssues(inspection.carriedIssues);
@@ -98,11 +120,11 @@ export async function buildReportData(inspectionId: string): Promise<ReportData>
   const checklistByCategory = new Map<
     string,
     {
-      prompt: string;
+      title: string;
       status: string;
       notes: string | null;
       photoPaths: ReportImage[];
-      issues: { description: string | null; onSiteMap: boolean; photoPaths: ReportImage[] }[];
+      issues: { ref: string; description: string | null; mapTitle: string | null; photoPaths: ReportImage[] }[];
       carried?: "STILL_PRESENT" | "RESOLVED";
     }[]
   >();
@@ -118,14 +140,16 @@ export async function buildReportData(inspectionId: string): Promise<ReportData>
         stillPresent += 1;
       } else if (r.status === "SATISFACTORY") {
         carriedState = "RESOLVED";
-        resolvedList.push(r.templateItem.prompt);
+        resolvedList.push(titleOf(r));
       }
     }
     // The issues written up on this item (each with its own description and pictures).
     const issues = inspection.findings
       .filter((f) => f.checklistResponseId === r.id)
-      .map((f) => ({ description: f.description, onSiteMap: f.floorPlanX != null && f.floorPlanY != null, photoPaths: findingPhotos.get(f.id) ?? [] }));
-    items.push({ prompt: r.templateItem.prompt, status: r.status, notes: r.notes, photoPaths, issues, ...(carriedState ? { carried: carriedState } : {}) });
+      .map((f) => ({ ref: issueInfo.get(f.id)!.ref, description: f.description, mapTitle: issueInfo.get(f.id)!.mapTitle, photoPaths: findingPhotos.get(f.id) ?? [] }));
+    // An item with an issue written up is never reported as fine.
+    const status = issues.length > 0 ? "NEEDS_ATTENTION" : r.status;
+    items.push({ title: titleOf(r), status, notes: r.notes, photoPaths, issues, ...(carriedState ? { carried: carriedState } : {}) });
     checklistByCategory.set(category, items);
   }
   const checklistSections = CHECKLIST_CATEGORY_DISPLAY_ORDER.filter((c) => checklistByCategory.has(c)).map((category) => ({
@@ -141,7 +165,7 @@ export async function buildReportData(inspectionId: string): Promise<ReportData>
     startY: f.siteMapArrowStartY!,
     endX: f.floorPlanX!,
     endY: f.floorPlanY!,
-    label: f.areaLocation,
+    label: issueInfo.get(f.id)!.ref,
     severity: f.severity,
   });
 
@@ -195,7 +219,7 @@ export async function buildReportData(inspectionId: string): Promise<ReportData>
     standaloneStill.has(f.id) || (f.checklistResponseId !== null && stillItemResponseIds.has(f.checklistResponseId));
   for (const x of carried?.standalone ?? []) {
     if (x.decision === "STILL_PRESENT") stillPresent += 1;
-    else if (x.decision === "RESOLVED") resolvedList.push(`${x.areaLocation}${x.description ? ` - ${x.description}` : ""}`);
+    else if (x.decision === "RESOLVED") resolvedList.push(`${titleByPrompt.get(x.areaLocation.trim()) ?? x.areaLocation}${x.description ? ` - ${x.description}` : ""}`);
   }
 
   const report: ReportData = {
@@ -230,7 +254,8 @@ export async function buildReportData(inspectionId: string): Promise<ReportData>
     findings: await Promise.all(inspection.findings.map(async (f) => {
       const rec = inspection.recommendations.find((r) => r.findingId === f.id);
       return {
-        areaLocation: f.areaLocation,
+        ref: issueInfo.get(f.id)!.ref,
+        areaLocation: issueInfo.get(f.id)!.title,
         locationDetail: f.locationDetail,
         severity: f.severity,
         description: f.description,
@@ -241,7 +266,7 @@ export async function buildReportData(inspectionId: string): Promise<ReportData>
     })),
     standaloneRecommendations: inspection.recommendations
       .filter((r) => !r.findingId || !inspection.findings.some((f) => f.id === r.findingId))
-      .map(toReportRecommendation),
+      .map((r) => toReportRecommendation({ ...r, title: titleByPrompt.get(r.title.trim()) ?? r.title })),
     signatures: await Promise.all(inspection.signatures.map(async (s) => ({
       signerType: s.signerType,
       signerName: s.signerName,
@@ -263,14 +288,14 @@ export async function buildReportData(inspectionId: string): Promise<ReportData>
   report.propertyPhotos.forEach((img) => tag(img, "Property photo"));
   report.checklistSections.forEach((section) =>
     section.items.forEach((item) => {
-      const where = `${CHECKLIST_CATEGORY_LABEL[section.category] ?? section.category}: ${item.prompt}`;
+      const where = item.title;
       item.photoPaths.forEach((img) => tag(img, where));
-      (item.issues ?? []).forEach((issue, n) => issue.photoPaths.forEach((img) => tag(img, `${where} (issue ${n + 1})`)));
+      (item.issues ?? []).forEach((issue) => issue.photoPaths.forEach((img) => tag(img, `${issue.ref} · ${where}`)));
     })
   );
   report.skippedSections.forEach((s) => (s.photoPaths ?? []).forEach((img) => tag(img, `${CHECKLIST_CATEGORY_LABEL[s.category] ?? s.category}: not accessible`)));
   // Pictures already placed under their checklist item keep that gallery entry.
-  report.findings.forEach((f) => f.photoPaths.forEach((img) => (img.id ? undefined : tag(img, `Finding: ${f.areaLocation}${f.locationDetail ? ` — ${f.locationDetail}` : ""}`))));
+  report.findings.forEach((f) => f.photoPaths.forEach((img) => (img.id ? undefined : tag(img, `${f.ref} · ${f.areaLocation}${f.locationDetail ? ` — ${f.locationDetail}` : ""}`))));
   return report;
 }
 

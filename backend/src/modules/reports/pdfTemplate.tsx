@@ -7,25 +7,17 @@
 import { Document, Image, Line, Link, Page, Polygon, Rect, StyleSheet, Svg, Text, View } from "@react-pdf/renderer";
 import React from "react";
 import { CHECKLIST_CATEGORY_LABEL, formatFeet, gridFeet, resolveGrid } from "@pest-app/shared";
-import { BRAND, LOGO_PATH, registerBrandFonts } from "../../lib/pdfBrand";
+import { BRAND, registerBrandFonts } from "../../lib/pdfBrand";
+import { CoverPage, SummaryPage, WelcomePage } from "./reportIntro";
+import { PageFrame, frameStyles } from "./reportFrame";
+import { NO_DETAILS, seeAlso } from "./reportWording";
+import { calendarDate, dateTime, longDate, severityOf } from "./reportTheme";
 
 registerBrandFonts();
 
 const styles = StyleSheet.create({
-  page: { padding: 32, fontSize: 10, fontFamily: "Red Hat Text", color: "#002255" },
-  headerRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 16 },
-  headerRight: { alignItems: "flex-end", maxWidth: 300 },
-  // The logo keeps its own proportions (432 x 285) - never stretched, recoloured or covered.
-  logo: { width: 114, height: 75 },
-  title: { fontSize: 15, fontFamily: "Krona One", color: BRAND.navy, textAlign: "right" },
-  subtitle: { fontSize: 10, color: "#51668A", marginTop: 4, textAlign: "right" },
-  badge: { fontSize: 9, fontWeight: 700, padding: 4, backgroundColor: "#FFF0DC", borderRadius: 4 },
   section: { marginTop: 16 },
-  sectionTitle: { fontSize: 15, fontFamily: "Barlow", fontWeight: 700, color: BRAND.deepBlue, marginBottom: 8, borderBottomWidth: 2, borderBottomColor: BRAND.orange, paddingBottom: 4 },
-  infoGrid: { flexDirection: "row", flexWrap: "wrap", gap: 16 },
-  infoBlock: { width: "45%", marginBottom: 8 },
-  infoLabel: { fontSize: 8, color: "#51668A", textTransform: "uppercase" },
-  infoValue: { fontSize: 10, marginTop: 2 },
+  sectionTitle: { fontSize: 13, fontFamily: "Barlow", fontWeight: 700, color: "#FFFFFF", backgroundColor: BRAND.navy, borderLeftWidth: 5, borderLeftColor: BRAND.orange, borderRadius: 3, paddingVertical: 6, paddingHorizontal: 10, marginBottom: 8 },
   card: { borderWidth: 1, borderColor: "#D9E3F0", borderRadius: 6, padding: 10, marginBottom: 8 },
   cardHeaderRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   cardTitle: { fontSize: 12, fontFamily: "Barlow", fontWeight: 700, color: BRAND.navy },
@@ -54,7 +46,9 @@ const styles = StyleSheet.create({
   checklistItem: { borderBottomWidth: 1, borderBottomColor: "#EAF0F8", paddingVertical: 4 },
   checklistLine: { flexDirection: "row", alignItems: "flex-start" },
   checklistQuestion: { fontSize: 9.5, flex: 1, paddingRight: 12 },
-  checklistStatus: { width: 100, fontSize: 9, textAlign: "right" },
+  checklistFlagged: { fontWeight: 700 },
+  seeAlso: { fontSize: 8, color: "#51668A", marginTop: 2, marginLeft: 14 },
+  checklistStatus: { width: 96, fontSize: 7.5, fontWeight: 700, textAlign: "center", borderRadius: 7, paddingVertical: 2 },
   checklistNotes: { fontSize: 9, color: "#2C4068", marginTop: 3, marginLeft: 6, paddingLeft: 6, borderLeftWidth: 2, borderLeftColor: "#D9E3F0" },
   // Fixed at 540x540pt (7.5in x 7.5in at 72pt/in) to match a real printed
   // quad-ruled sketch page, not stretched to fill the column - see
@@ -63,8 +57,9 @@ const styles = StyleSheet.create({
   siteMapImage: { position: "absolute", top: 0, left: 0, width: "100%", height: "100%", objectFit: "cover" },
   siteMapLabel: {
     position: "absolute",
-    width: 110,
-    fontSize: 7.5,
+    width: 24,
+    textAlign: "center",
+    fontSize: 8.5,
     fontWeight: 700,
     backgroundColor: "rgba(255,255,255,0.9)",
     borderRadius: 3,
@@ -117,7 +112,6 @@ const styles = StyleSheet.create({
   signatureImage: { width: 180, height: 70, borderWidth: 1, borderColor: "#D9E3F0", objectFit: "contain" },
   signatureLabel: { fontSize: 9, marginTop: 4, fontWeight: 700 },
   signatureMeta: { fontSize: 8, color: "#51668A" },
-  footer: { position: "absolute", bottom: 24, left: 32, right: 32, fontSize: 8, color: "#51668A", textAlign: "center" },
 });
 
 function severityStyle(severity: string) {
@@ -126,11 +120,15 @@ function severityStyle(severity: string) {
   return styles.severityLow;
 }
 
-function checklistStatusStyle(status: string) {
-  if (status === "NEEDS_ATTENTION") return styles.severityHigh;
-  if (status === "NOT_APPLICABLE") return styles.cardMeta;
-  return styles.severityLow;
-}
+// "IN_PROGRESS" -> "In progress"
+const plain = (code: string) => code.charAt(0) + code.slice(1).toLowerCase().replace(/_/g, " ");
+
+const CHECKLIST_STATUS: Record<string, { label: string; color: string; backgroundColor: string }> = {
+  SATISFACTORY: { label: "NO VISIBLE ISSUES", color: "#006352", backgroundColor: "#E0F3EE" },
+  NEEDS_ATTENTION: { label: "NEEDS ATTENTION", color: "#B03024", backgroundColor: "#FBE3E1" },
+  NOT_APPLICABLE: { label: "NOT APPLICABLE", color: "#51668A", backgroundColor: "#EEF2F8" },
+};
+const checklistStatus = (status: string) => CHECKLIST_STATUS[status] ?? { label: status.replace(/_/g, " "), color: "#51668A", backgroundColor: "#EEF2F8" };
 
 
 const SEVERITY_ARROW_COLOR: Record<string, string> = {
@@ -215,14 +213,15 @@ function lengthTagPosition(x1: number, y1: number, x2: number, y2: number, text:
 }
 
 export interface ReportChecklistItem {
-  prompt: string;
+  // Neutral title ("Exterior Entry Points"), never the checklist statement.
+  title: string;
   status: string;
   notes: string | null;
   // Pictures taken on this checklist item.
   photoPaths: ReportImage[];
   // Issues written up on this item (the inspector's description, where it is on
   // the site map, and its pictures).
-  issues?: { description: string | null; onSiteMap: boolean; photoPaths: ReportImage[] }[];
+  issues?: { ref: string; description: string | null; mapTitle: string | null; photoPaths: ReportImage[] }[];
   // Follow-up inspection: this item had an issue last time - is it still there?
   carried?: "STILL_PRESENT" | "RESOLVED";
 }
@@ -323,6 +322,7 @@ function transformPanel(panel: ReportSiteMapPanel): ReportSiteMapPanel {
 }
 
 export interface ReportFinding {
+  ref: string;
   areaLocation: string;
   locationDetail: string | null;
   severity: string;
@@ -423,29 +423,43 @@ function PhotoRow({ photos }: { photos: ReportImage[] }) {
   );
 }
 
-// One checklist answer: the question, its status, any notes, and the pictures
-// taken on it (each tappable to open full size).
+// One checklist item: its neutral title and status, then what the technician actually
+// wrote and photographed. The statement the technician ticked is never printed here
+// (see reportWording.ts).
 function ChecklistItemRow({ item }: { item: ReportChecklistItem }) {
+  const issues = item.issues ?? [];
+  const attention = item.status === "NEEDS_ATTENTION";
+  const note = item.notes?.trim();
+  // The note is often the same words as the issue written from it: print it once.
+  const extraNote = note && !issues.some((i) => i.description?.trim() === note) ? note : null;
   return (
     <View style={styles.checklistItem} wrap={false}>
       <View style={styles.checklistLine}>
-        <Text style={styles.checklistQuestion}>{item.prompt}</Text>
-        <Text style={[styles.checklistStatus, checklistStatusStyle(item.status)]}>{item.status.replace(/_/g, " ")}</Text>
+        <Text style={[styles.checklistQuestion, attention ? styles.checklistFlagged : {}]}>
+          {item.title}
+          {issues.length ? ` — ${issues.map((i) => i.ref).join(", ")}` : ""}
+        </Text>
+        <Text style={[styles.checklistStatus, { color: checklistStatus(item.status).color, backgroundColor: checklistStatus(item.status).backgroundColor }]}>{checklistStatus(item.status).label}</Text>
       </View>
       {item.carried ? (
         <Text style={styles.cardMeta}>{item.carried === "STILL_PRESENT" ? "Still present since the previous inspection" : "Resolved since the previous inspection"}</Text>
       ) : null}
-      {item.notes ? <Text style={styles.checklistNotes}>{item.notes}</Text> : null}
+      {extraNote ? <Text style={styles.checklistNotes}>{extraNote}</Text> : null}
+      {attention && !issues.length && !note ? <Text style={styles.checklistNotes}>{NO_DETAILS}</Text> : null}
       {item.photoPaths.length > 0 ? <PhotoRow photos={item.photoPaths} /> : null}
-      {(item.issues ?? []).map((issue, n) => (
-        <View key={n}>
-          <Text style={styles.checklistNotes}>
-            Issue {n + 1}: {issue.description?.trim() || "(no description)"}
-            {issue.onSiteMap ? "  (marked on the site map)" : ""}
-          </Text>
-          {issue.photoPaths.length > 0 ? <PhotoRow photos={issue.photoPaths} /> : null}
-        </View>
-      ))}
+      {issues.map((issue) => {
+        const see = seeAlso(issue.ref, issue.mapTitle, issue.photoPaths.length);
+        return (
+          <View key={issue.ref}>
+            <Text style={styles.checklistNotes}>
+              {issues.length > 1 ? `${issue.ref}: ` : ""}
+              {issue.description?.trim() || NO_DETAILS}
+            </Text>
+            {see ? <Text style={styles.seeAlso}>{see}</Text> : null}
+            {issue.photoPaths.length > 0 ? <PhotoRow photos={issue.photoPaths} /> : null}
+          </View>
+        );
+      })}
     </View>
   );
 }
@@ -453,49 +467,16 @@ function ChecklistItemRow({ item }: { item: ReportChecklistItem }) {
 export function InspectionReportDocument({ data }: { data: ReportData }) {
   return (
     <Document>
-      <Page size="LETTER" style={styles.page}>
-        <View style={styles.headerRow}>
-          <Image src={LOGO_PATH} style={styles.logo} />
-          <View style={styles.headerRight}>
-            <Text style={styles.title}>Pest Inspection Report</Text>
-            <Text style={styles.subtitle}>Generated {new Date(data.generatedAt).toLocaleString()}</Text>
-            <Text style={[styles.badge, { marginTop: 6 }]}>{data.status.replace(/_/g, " ")}</Text>
-          </View>
-        </View>
-
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Inspection Details</Text>
-          <View style={styles.infoGrid}>
-            <View style={styles.infoBlock}>
-              <Text style={styles.infoLabel}>Customer</Text>
-              <Text style={styles.infoValue}>{data.customerName}</Text>
-            </View>
-            <View style={styles.infoBlock}>
-              <Text style={styles.infoLabel}>Property</Text>
-              <Text style={styles.infoValue}>{data.propertyAddress}</Text>
-            </View>
-            <View style={styles.infoBlock}>
-              <Text style={styles.infoLabel}>Technician</Text>
-              <Text style={styles.infoValue}>{data.technicianName}</Text>
-            </View>
-            <View style={styles.infoBlock}>
-              <Text style={styles.infoLabel}>Completed</Text>
-              <Text style={styles.infoValue}>{data.completedAt ? new Date(data.completedAt).toLocaleString() : "—"}</Text>
-            </View>
-          </View>
-          {data.generalNotes ? (
-            <View style={{ marginTop: 4 }}>
-              <Text style={styles.infoLabel}>General Notes</Text>
-              <Text style={styles.infoValue}>{data.generalNotes}</Text>
-            </View>
-          ) : null}
-        </View>
-
+      <CoverPage data={data} />
+      <WelcomePage data={data} />
+      <SummaryPage data={data} />
+      <Page size="LETTER" style={frameStyles.page}>
+        <PageFrame data={data} />
         {data.previousInspection ? (
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>Since the Previous Inspection</Text>
             <Text style={styles.cardBody}>
-              This is a follow-up to the inspection of {data.previousInspection.date ? new Date(data.previousInspection.date).toLocaleDateString() : "an earlier date"}.{" "}
+              This is a follow-up to the inspection of {data.previousInspection.date ? longDate(data.previousInspection.date) : "an earlier date"}.{" "}
               {data.previousInspection.stillPresent} issue{data.previousInspection.stillPresent === 1 ? " is" : "s are"} still present and {data.previousInspection.resolved}{" "}
               {data.previousInspection.resolved === 1 ? "has" : "have"} been resolved.
             </Text>
@@ -658,8 +639,8 @@ export function InspectionReportDocument({ data }: { data: ReportData }) {
                     style={[
                       styles.siteMapLabel,
                       {
-                        left: `${Math.min(Math.max(a.startX * 100 - 15, 1), 78)}%`,
-                        top: `${Math.min(Math.max(a.startY * 100 - 4, 1), 92)}%`,
+                        left: `${Math.min(Math.max(a.startX * 100 - 2, 1), 94)}%`,
+                        top: `${Math.min(Math.max(a.startY * 100 - 2, 1), 95)}%`,
                         borderColor: SEVERITY_ARROW_COLOR[a.severity] ?? "#002255",
                       },
                     ]}
@@ -692,9 +673,11 @@ export function InspectionReportDocument({ data }: { data: ReportData }) {
 
         {data.skippedSections.length > 0 ? (
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Areas Not Inspected</Text>
             {data.skippedSections.map((s, i) => (
-              <View key={i} style={styles.areaBlock} wrap={false}>
+              <View key={i} wrap={false}>
+                {/* The heading travels with the first area, never alone at the foot of a page. */}
+                {i === 0 ? <Text style={styles.sectionTitle}>Areas Not Inspected</Text> : null}
+                <View style={styles.areaBlock}>
                 <Text style={styles.areaTitle}>
                   {CHECKLIST_CATEGORY_LABEL[s.category] ?? s.category} —{" "}
                   {s.kind === "NOT_ACCESSIBLE" ? "not accessible, so it could not be inspected" : "not present at this property"}
@@ -702,8 +685,9 @@ export function InspectionReportDocument({ data }: { data: ReportData }) {
                 {s.kind === "NOT_ACCESSIBLE" && s.reason ? <Text style={styles.areaReason}>{s.reason}</Text> : null}
                 {s.photoPaths && s.photoPaths.length > 0 ? <PhotoRow photos={s.photoPaths} /> : null}
                 <Text style={styles.cardMeta}>
-                  Confirmed by {s.technicianName} ({s.initials}) · {new Date(s.confirmedAt).toLocaleString()}
+                  Confirmed by {s.technicianName} ({s.initials}) · {dateTime(s.confirmedAt)}
                 </Text>
+                </View>
               </View>
             ))}
           </View>
@@ -721,15 +705,15 @@ export function InspectionReportDocument({ data }: { data: ReportData }) {
             <View key={i} style={styles.card} wrap={false}>
               <View style={styles.cardHeaderRow}>
                 <Text style={styles.cardTitle}>
-                  {f.areaLocation}
+                  {f.ref} · {f.areaLocation}
                   {f.locationDetail ? ` — ${f.locationDetail}` : ""}
                 </Text>
-                <Text style={severityStyle(f.severity)}>{f.severity}</Text>
+                <Text style={severityStyle(f.severity)}>{severityOf(f.severity).label.toUpperCase()}</Text>
               </View>
               {f.recommendation ? (
                 <Text style={styles.cardMeta}>
-                  Recommendation: {f.recommendation.priority} · {f.recommendation.status}
-                  {f.recommendation.deadline ? ` · Deadline: ${new Date(f.recommendation.deadline).toLocaleDateString()}` : ""}
+                  Recommendation priority: {plain(f.recommendation.priority)} · Status: {plain(f.recommendation.status)}
+                  {f.recommendation.deadline ? ` · Deadline: ${calendarDate(f.recommendation.deadline)}` : ""}
                 </Text>
               ) : null}
               {f.carried ? <Text style={styles.cardMeta}>Still present since the previous inspection</Text> : null}
@@ -742,19 +726,19 @@ export function InspectionReportDocument({ data }: { data: ReportData }) {
               <View style={styles.cardHeaderRow}>
                 <Text style={styles.cardTitle}>{r.title}</Text>
                 <Text style={styles.cardMeta}>
-                  {r.priority} · {r.status}
+                  {plain(r.priority)} · {plain(r.status)}
                 </Text>
               </View>
               {r.description ? <Text style={styles.cardBody}>{r.description}</Text> : null}
-              {r.deadline ? <Text style={styles.cardMeta}>Deadline: {new Date(r.deadline).toLocaleDateString()}</Text> : null}
+              {r.deadline ? <Text style={styles.cardMeta}>Deadline: {calendarDate(r.deadline)}</Text> : null}
             </View>
           ))}
         </View>
 
         {data.followUpDate ? (
-          <View style={styles.section}>
+          <View style={styles.section} wrap={false}>
             <Text style={styles.sectionTitle}>Follow-Up</Text>
-            <Text style={styles.cardBody}>Scheduled for {new Date(data.followUpDate).toLocaleDateString()}</Text>
+            <Text style={styles.cardBody}>Scheduled for {calendarDate(data.followUpDate)}</Text>
           </View>
         ) : null}
 
@@ -765,9 +749,9 @@ export function InspectionReportDocument({ data }: { data: ReportData }) {
               <View key={i} style={styles.signatureBlock}>
                 {s.imagePath ? <Image src={{ data: s.imagePath.data, format: s.imagePath.format }} style={styles.signatureImage} /> : <Text style={styles.signatureLabel}>(signature image unavailable)</Text>}
                 <Text style={styles.signatureLabel}>
-                  {s.signerName} ({s.signerType})
+                  {s.signerName} ({s.signerType === "CUSTOMER" ? "Customer" : "Technician"})
                 </Text>
-                <Text style={styles.signatureMeta}>{new Date(s.signedAt).toLocaleString()}</Text>
+                <Text style={styles.signatureMeta}>{dateTime(s.signedAt)}</Text>
               </View>
             ))}
           </View>
@@ -788,10 +772,6 @@ export function InspectionReportDocument({ data }: { data: ReportData }) {
             ))}
           </View>
         ) : null}
-
-        <Text style={styles.footer} fixed>
-          PestApp Field — Report for inspection {data.inspectionId}
-        </Text>
       </Page>
     </Document>
   );

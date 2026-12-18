@@ -323,7 +323,7 @@ export default function SiteMapScreen({ route, navigation }: Props) {
       THIRD_FLOOR: /3rd|third/i,
       BASEMENT: /basement|cellar/i,
       ATTIC: /attic/i,
-      CRAWL_SPACE: /crawl/i,
+      CRAWLSPACE: /crawl/i,
     };
     const re = category ? pattern[category] : undefined;
     const level = re ? parseSiteMapSketch(prop.siteMapSketchJson).levels.find((l) => re.test(l.name)) : undefined;
