@@ -5,13 +5,15 @@
 // answers:
 //
 //   - for every checklist item that had an issue last time, the technician says
-//     "this issue is still present" (the item is answered Needs attention and the
+//     "this issue is still present" (the item gets last time's rating and the
 //     earlier issues are copied forward to edit) or "this issue has been resolved"
-//     (the item is answered No visible issues). That answer lives in the normal
+//     (the item is answered Satisfactory). That answer lives in the normal
 //     checklist response, so nothing new is needed to store it.
 //   - for every other earlier issue (one added straight from "Add finding" or the
 //     site map, not under a checklist item) the same two choices are stored here.
 //   - what each item was last time, so every row can say "Last time: ...".
+
+import { isFlaggedStatus } from "./checklistRating";
 
 export type CarriedDecision = "STILL_PRESENT" | "RESOLVED";
 
@@ -65,7 +67,7 @@ export function parseCarriedIssues(raw: string | null | undefined): CarriedIssue
 
 // Checklist items that had an issue last time (these get the two checkboxes).
 export function carriedIssueItemIds(c: CarriedIssues): string[] {
-  return Object.keys(c.responses).filter((id) => c.responses[id].status === "NEEDS_ATTENTION");
+  return Object.keys(c.responses).filter((id) => isFlaggedStatus(c.responses[id].status));
 }
 
 // Earlier issues outside the checklist that have not been answered yet.

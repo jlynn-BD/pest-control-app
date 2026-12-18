@@ -2,6 +2,7 @@ import {
   CarriedIssue,
   CarriedIssues,
   parseCarriedIssues,
+  isFlaggedStatus,
 } from "@pest-app/shared";
 import { deleteFinding, deleteRecommendation, getInspection } from "../api/inspections";
 import {
@@ -86,7 +87,7 @@ export function buildCarriedIssues(source: Source): CarriedIssues {
   for (const r of source.responses) carried.responses[r.templateItemId] = { status: r.status, notes: r.notes };
   for (const f of source.findings) {
     const response = f.checklistResponseId ? byResponseId.get(f.checklistResponseId) : undefined;
-    if (response && response.status === "NEEDS_ATTENTION") {
+    if (response && isFlaggedStatus(response.status)) {
       (carried.issuesByItem[response.templateItemId] ??= []).push(toIssue(f));
     }
     // A finding that isn't under a checklist item isn't carried over: the

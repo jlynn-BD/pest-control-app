@@ -1,10 +1,11 @@
 import { useFocusEffect } from "@react-navigation/native";
-import { CarriedIssue, CarriedIssues, parseCarriedIssues } from "@pest-app/shared";
+import { CarriedIssue, CarriedIssues, isFlaggedStatus, parseCarriedIssues, severityForStatus } from "@pest-app/shared";
+import type { ChecklistResponseStatus } from "@pest-app/shared";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 import { deleteChecklistResponse } from "../api/inspections";
 import { getCachedTemplateSections } from "../db/cache";
-import { deleteLocalChecklistResponse, getLocalInspectionDetail, upsertLocalChecklistResponse } from "../db/inspectionStore";
+import { deleteLocalChecklistResponse, getLocalInspectionDetail, updateLocalFinding, upsertLocalChecklistResponse } from "../db/inspectionStore";
 import type { LocalChecklistResponse, LocalChecklistResponsePhoto, LocalFinding, LocalFindingPhoto, LocalTemplateItem } from "../db/types";
 import { CHECKLIST_CATEGORY_DISPLAY_ORDER, CHECKLIST_CATEGORY_LABEL } from "../lib/checklist";
 import { capturePhoto, pickPhotoFromLibrary } from "../lib/photo";
@@ -168,28 +169,35 @@ export function ChecklistPanel({
     });
   }
 
-  function handleSetStatus(item: LocalTemplateItem, status: "SATISFACTORY" | "NEEDS_ATTENTION", notes: string | null) {
+  function handleSetStatus(item: LocalTemplateItem, status: ChecklistResponseStatus, notes: string | null) {
     const response = upsertLocalChecklistResponse(inspectionId, item.id, status, notes);
+    // Issues already written up on this item take the new rating's severity.
+    const linked = isFlaggedStatus(status) ? issuesByResponse.get(response.id) ?? [] : [];
+    for (const f of linked) {
+      if (!(status === "NEEDS_ATTENTION" && f.severity === "CRITICAL")) updateLocalFinding(f.id, { severity: severityForStatus(status) });
+    }
+    if (linked.length) setFindings(getLocalInspectionDetail(inspectionId)?.findings ?? []);
     const existingPhotos = responseByItem.get(item.id)?.photos ?? [];
     setResponses((prev) => [...prev.filter((r) => r.templateItemId !== item.id), { ...response, photos: existingPhotos }]);
     onChange?.();
   }
 
   // Follow-up inspection: the item had an issue last time. "Still present"
-  // answers it Needs attention and copies last time's issues in to edit;
-  // "Resolved" answers it No visible issues and leaves no issues on it.
+  // gives it last time's rating and copies last time's issues in to edit;
+  // "Resolved" answers it Satisfactory and leaves no issues on it.
   // Choosing the same answer again clears it.
   function handleDecide(item: LocalTemplateItem, decision: "STILL_PRESENT" | "RESOLVED", notes: string | null) {
     const existing = responseByItem.get(item.id);
-    const target = decision === "STILL_PRESENT" ? "NEEDS_ATTENTION" : "SATISFACTORY";
-    if (existing && existing.status === target) {
+    const same = decision === "STILL_PRESENT" ? isFlaggedStatus(existing?.status) : existing?.status === "SATISFACTORY";
+    if (existing && same) {
       removeItemFindings(inspectionId, existing.id);
       handleUncheck(item);
     } else if (decision === "RESOLVED") {
       if (existing) removeItemFindings(inspectionId, existing.id);
       handleSetStatus(item, "SATISFACTORY", notes);
     } else {
-      const response = upsertLocalChecklistResponse(inspectionId, item.id, "NEEDS_ATTENTION", notes);
+      const before = carried?.responses[item.id]?.status === "MEDIUM" ? "MEDIUM" : "NEEDS_ATTENTION";
+      const response = upsertLocalChecklistResponse(inspectionId, item.id, before, notes);
       setResponses((prev) => [...prev.filter((r) => r.templateItemId !== item.id), { ...response, photos: existing?.photos ?? [] }]);
       copyCarriedItemIssues(inspectionId, item.id, response.id);
       onChange?.();
@@ -324,8 +332,8 @@ export function ChecklistPanel({
   );
 }
 
-// One tap per item for the normal case: "No visible issues" records a
-// satisfactory answer and that's it - on to the next item. "Issues" asks for
+// One tap per item for the normal case: "Satisfactory" records the answer and
+// that's it - on to the next item. "Medium" and "Needs Attention" ask for
 // two things only: say what the issue is, then "Add to site map". That takes a
 // photo, then the person taps the map where it is, and the photo stays with the
 // issue. An item can have several issues (the same one may turn up 3 or 4
@@ -355,7 +363,7 @@ function ChecklistItemRow({
   // Follow-up inspection: how this item was answered last time (null otherwise).
   carried: { status: string; notes: string | null; issues: CarriedIssue[]; sourceDate: string | null } | null;
   onDecide: (decision: "STILL_PRESENT" | "RESOLVED", notes: string | null) => void;
-  onChoose: (status: "SATISFACTORY" | "NEEDS_ATTENTION", notes: string | null) => void;
+  onChoose: (status: ChecklistResponseStatus, notes: string | null) => void;
   onUncheck: () => void;
   onAddToSiteMap: (description: string, photoUri: string) => void;
   onEditFinding: (findingId: string) => void;
@@ -363,19 +371,19 @@ function ChecklistItemRow({
   const [issueText, setIssueText] = useState("");
   const [hint, setHint] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const hasIssue = status === "NEEDS_ATTENTION";
+  const hasIssue = isFlaggedStatus(status);
   const legacyDetail = !!(notes && notes.trim()) || photos.length > 0;
-  // Marked "Issues" but nothing says what or where: not finished yet.
+  // Rated Medium or Needs Attention but nothing says what or where: not finished yet.
   const needsIssue = hasIssue && issues.length === 0 && !legacyDetail;
 
-  const hadIssue = carried?.status === "NEEDS_ATTENTION";
+  const hadIssue = isFlaggedStatus(carried?.status);
   function decide(next: "STILL_PRESENT" | "RESOLVED") {
     onDecide(next, null);
   }
 
-  function choose(next: "SATISFACTORY" | "NEEDS_ATTENTION") {
+  function choose(next: ChecklistResponseStatus) {
     if (status === next) onUncheck();
-    else onChoose(next, null);
+    else onChoose(next, hasIssue && isFlaggedStatus(next) ? notes : null);
   }
 
   // The issue needs a photo - taken now, or one already in the library - and then
@@ -406,7 +414,7 @@ function ChecklistItemRow({
   }
 
   return (
-    <Card style={[styles.itemCard, hasIssue && styles.itemCardIssue]}>
+    <Card style={[styles.itemCard, hasIssue && styles.itemCardIssue, status === "MEDIUM" && styles.itemCardMedium]}>
       <Text style={styles.itemPrompt}>
         {item.prompt}
         {item.required ? " *" : ""}
@@ -415,7 +423,7 @@ function ChecklistItemRow({
         <View style={styles.carriedBox}>
           <Text style={styles.carriedTitle}>
             Last inspection{carried.sourceDate ? ` (${new Date(carried.sourceDate).toLocaleDateString()})` : ""}:{" "}
-            {carried.status === "NEEDS_ATTENTION" ? "issue found" : carried.status === "SATISFACTORY" ? "no visible issues" : "not applicable"}
+            {isFlaggedStatus(carried.status) ? "issue found" : carried.status === "SATISFACTORY" ? "satisfactory" : "not applicable"}
           </Text>
           {carried.notes && carried.notes.trim() ? <Text style={styles.carriedText}>{carried.notes.trim()}</Text> : null}
           {carried.issues.map((issue, i) => (
@@ -428,13 +436,24 @@ function ChecklistItemRow({
       ) : null}
       {hadIssue ? (
         <View style={styles.carriedChoices}>
-          <ChoiceButton label="This issue is still present" checked={hasIssue} tone="issue" onPress={() => decide("STILL_PRESENT")} />
-          <ChoiceButton label="This issue has been resolved" checked={status === "SATISFACTORY"} tone="ok" onPress={() => decide("RESOLVED")} />
+          <View style={styles.choiceRow}>
+            <ChoiceButton label="This issue is still present" checked={hasIssue} tone="issue" onPress={() => decide("STILL_PRESENT")} />
+          </View>
+          <View style={styles.choiceRow}>
+            <ChoiceButton label="This issue has been resolved" checked={status === "SATISFACTORY"} tone="ok" onPress={() => decide("RESOLVED")} />
+          </View>
+          {hasIssue ? (
+            <View style={styles.choiceRow}>
+              <ChoiceButton label="Medium" checked={status === "MEDIUM"} tone="medium" onPress={() => (status === "MEDIUM" ? undefined : choose("MEDIUM"))} />
+              <ChoiceButton label="Needs Attention" checked={status === "NEEDS_ATTENTION"} tone="issue" onPress={() => (status === "NEEDS_ATTENTION" ? undefined : choose("NEEDS_ATTENTION"))} />
+            </View>
+          ) : null}
         </View>
       ) : (
         <View style={styles.choiceRow}>
-          <ChoiceButton label="No visible issues" checked={status === "SATISFACTORY"} tone="ok" onPress={() => choose("SATISFACTORY")} />
-          <ChoiceButton label="Issues" checked={hasIssue} tone="issue" onPress={() => choose("NEEDS_ATTENTION")} />
+          <ChoiceButton label="Satisfactory" checked={status === "SATISFACTORY"} tone="ok" onPress={() => choose("SATISFACTORY")} />
+          <ChoiceButton label="Medium" checked={status === "MEDIUM"} tone="medium" onPress={() => choose("MEDIUM")} />
+          <ChoiceButton label="Needs Attention" checked={status === "NEEDS_ATTENTION"} tone="issue" onPress={() => choose("NEEDS_ATTENTION")} />
         </View>
       )}
       {hasIssue && legacyDetail ? (
@@ -503,16 +522,16 @@ export function ChoiceButton({
 }: {
   label: string;
   checked: boolean;
-  tone: "ok" | "issue";
+  tone: "ok" | "medium" | "issue";
   onPress: () => void;
 }) {
-  const accent = tone === "ok" ? colors.success : colors.danger;
+  const accent = tone === "ok" ? colors.success : tone === "medium" ? MEDIUM_COLOR : colors.danger;
   return (
     <Pressable
       onPress={onPress}
       accessibilityRole="checkbox"
       accessibilityState={{ checked }}
-      style={[styles.choice, checked && { borderColor: accent, backgroundColor: tone === "ok" ? "#E3F5F1" : "#FBEAE8" }]}
+      style={[styles.choice, checked && { borderColor: accent, backgroundColor: tone === "ok" ? "#E3F5F1" : tone === "medium" ? "#FFF3DC" : "#FBEAE8" }]}
     >
       <View style={[styles.choiceBox, { borderColor: accent }, checked && { backgroundColor: accent }]}>
         {checked ? <Text style={styles.choiceMark}>✓</Text> : null}
@@ -521,6 +540,8 @@ export function ChoiceButton({
     </Pressable>
   );
 }
+
+const MEDIUM_COLOR = "#A85400";
 
 const styles = StyleSheet.create({
   emptyText: { color: colors.textMuted, textAlign: "center", marginTop: 12 },
@@ -550,19 +571,22 @@ const styles = StyleSheet.create({
   sectionCount: { fontSize: 12, color: colors.textMuted, fontWeight: "600" },
   itemCard: { marginBottom: 8, gap: 8 },
   itemCardIssue: { borderColor: colors.danger },
+  itemCardMedium: { borderColor: MEDIUM_COLOR },
   itemPrompt: { fontSize: 15, fontWeight: "600", color: colors.text },
-  choiceRow: { flexDirection: "row", gap: 10 },
+  choiceRow: { flexDirection: "row", gap: 8 },
   carriedChoices: { gap: 8 },
   carriedBox: { backgroundColor: colors.chip, borderRadius: 8, borderWidth: 1, borderColor: colors.border, padding: 10, gap: 3 },
   carriedTitle: { fontSize: 13, fontWeight: "700", color: colors.text },
   carriedText: { fontSize: 13, color: colors.textMuted },
+  // Box above its word, so three fit side by side on a phone.
   choice: {
-    flex: 1,
-    flexDirection: "row",
+    flexGrow: 1,
+    flexBasis: 0,
     alignItems: "center",
-    gap: 10,
-    minHeight: 48,
-    paddingHorizontal: 12,
+    gap: 4,
+    minHeight: 64,
+    paddingVertical: 8,
+    paddingHorizontal: 4,
     borderRadius: 10,
     borderWidth: 1.5,
     borderColor: colors.border,
@@ -570,7 +594,7 @@ const styles = StyleSheet.create({
   },
   choiceBox: { width: 24, height: 24, borderRadius: 6, borderWidth: 2, alignItems: "center", justifyContent: "center", backgroundColor: "#fff" },
   choiceMark: { color: "#fff", fontSize: 15, fontWeight: "800", lineHeight: 16 },
-  choiceLabel: { flexShrink: 1, fontSize: 14, fontWeight: "600", color: colors.text },
+  choiceLabel: { textAlign: "center", fontSize: 13, fontWeight: "600", color: colors.text },
   issueDetails: { gap: 6 },
   libraryBtn: { minHeight: 48, borderRadius: 12, borderWidth: 1.5, borderColor: colors.primary, backgroundColor: colors.card, alignItems: "center", justifyContent: "center", marginTop: 8 },
   libraryBtnText: { fontSize: 15, fontWeight: "700", color: colors.primaryText },

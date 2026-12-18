@@ -10,7 +10,7 @@ import { photoExt } from "../../lib/uploadExt";
 
 const responseSchema = z.object({
   templateItemId: z.string().min(1),
-  status: z.enum(["SATISFACTORY", "NEEDS_ATTENTION", "NOT_APPLICABLE"]),
+  status: z.enum(["SATISFACTORY", "MEDIUM", "NEEDS_ATTENTION", "NOT_APPLICABLE"]),
   notes: z.string().optional().nullable(),
 });
 

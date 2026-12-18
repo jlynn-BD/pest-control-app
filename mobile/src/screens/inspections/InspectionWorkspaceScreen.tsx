@@ -51,7 +51,7 @@ export default function InspectionWorkspaceScreen({ route, navigation }: Props) 
     : null;
   const resolvedStepCount = wizardStatus ? wizardStatus.steps.filter((s) => s.resolved).length : 0;
   const checklistResolved = !detail.inspection.templateId || Boolean(wizardStatus?.canComplete);
-  // Every area finished, and every item marked "Issues" has its issue recorded.
+  // Every area finished, and every flagged item has its issue recorded.
   const checklistDone = checklistResolved && countOpenIssues(detail) === 0;
   // Follow-up inspection: what the earlier inspection found (see FollowUpCard).
   const carried = parseCarriedIssues(detail.inspection.carriedIssues);

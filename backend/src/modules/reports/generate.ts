@@ -1,12 +1,13 @@
 import { renderToBuffer } from "@react-pdf/renderer";
 import sharp from "sharp";
 import React from "react";
-import { CHECKLIST_CATEGORY_DISPLAY_ORDER, CHECKLIST_CATEGORY_LABEL, carriedIssueItemIds, fitView, parseCarriedIssues, getSiteMapLevelRank, levelPoints, parseRawSketch, resolveGrid, visibleSketch } from "@pest-app/shared";
+import { CHECKLIST_CATEGORY_DISPLAY_ORDER, CHECKLIST_CATEGORY_LABEL, carriedIssueItemIds, fitView, parseCarriedIssues, getSiteMapLevelRank, levelPoints, parseRawSketch, resolveGrid, visibleSketch, isFlaggedStatus, STATUS_PRIORITY } from "@pest-app/shared";
 import { generateId } from "../../lib/id";
 import { prisma } from "../../lib/prisma";
 import { storage } from "../../lib/storage";
 import { HttpError } from "../../middleware/error-handler";
 import { areaLetter, categoryOfLevel, issueTitle, topicTitle } from "./reportWording";
+import { severityOf } from "./reportTheme";
 import { InspectionReportDocument, ReportData, ReportImage, ReportSiteMapAnnotation, ReportSiteMapLabel, ReportSiteMapLine } from "./pdfTemplate";
 
 const MEDIA_PREFIX = "/api/media/file/";
@@ -64,6 +65,13 @@ function toReportRecommendation(r: { title: string; description: string | null; 
   };
 }
 
+const PRIORITY_ORDER: Record<string, number> = { URGENT: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
+
+function compareKeys(a: number[], b: number[]): number {
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] - b[i];
+  return 0;
+}
+
 export async function buildReportData(inspectionId: string): Promise<ReportData> {
   const inspection = await prisma.inspection.findFirst({
     where: { id: inspectionId, deletedAt: null },
@@ -91,12 +99,40 @@ export async function buildReportData(inspectionId: string): Promise<ReportData>
   const titleByPrompt = new Map(templateItems.map((i) => [i.prompt.trim(), topicTitle(i.section.category, i.section.name)]));
   const titleOf = (r: (typeof inspection.checklistResponses)[number]) => topicTitle(r.templateItem.section.category, r.templateItem.section.name);
 
-  // Every issue gets a reference (E1, E2, B1...) that ties together the checklist, the
-  // site map, the findings list and the photos. Numbered by area, in the order found.
   const levels = inspection.property.siteMapSketch ? visibleSketch(parseRawSketch(inspection.property.siteMapSketch)).levels : [];
+
+  // The rating an item is reported with: what the technician picked, raised to Needs
+  // Attention by a High or Critical issue. An item with an issue is never "Satisfactory".
+  const ratingOf = (r: (typeof inspection.checklistResponses)[number]) => {
+    const issues = inspection.findings.filter((f) => f.checklistResponseId === r.id);
+    if (r.status === "NEEDS_ATTENTION" || issues.some((f) => f.severity === "HIGH" || f.severity === "CRITICAL")) return "NEEDS_ATTENTION";
+    if (r.status === "MEDIUM") return "MEDIUM";
+    return issues.length > 0 ? "NEEDS_ATTENTION" : r.status;
+  };
+  // The checklist's own order, for items with the same rating.
+  const templateOrder = (r: (typeof inspection.checklistResponses)[number]) => [r.templateItem.section.sortOrder, r.templateItem.sortOrder];
+
+  // Issues in report order: by area, then most urgent first, then checklist order.
+  const sortKey = (f: (typeof inspection.findings)[number]) => {
+    const response = inspection.checklistResponses.find((r) => r.id === f.checklistResponseId);
+    const category = response?.templateItem.section.category ?? categoryOfLevel(levels.find((l) => l.id === f.siteMapLevel)?.name);
+    const area = category ? CHECKLIST_CATEGORY_DISPLAY_ORDER.indexOf(category as (typeof CHECKLIST_CATEGORY_DISPLAY_ORDER)[number]) : -1;
+    const urgency = severityOf(f.severity).rank;
+    const priority = response ? STATUS_PRIORITY[ratingOf(response)] : urgency <= 1 ? 0 : 1;
+    const [section, item] = response ? templateOrder(response) : [Number.MAX_SAFE_INTEGER, 0];
+    return [area < 0 ? CHECKLIST_CATEGORY_DISPLAY_ORDER.length : area, priority, section, item, urgency];
+  };
+  // Stable sort: issues that tie stay in the order they were found.
+  const findings = inspection.findings
+    .map((f) => ({ f, key: sortKey(f) }))
+    .sort((a, b) => compareKeys(a.key, b.key))
+    .map((x) => x.f);
+
+  // Every issue gets a reference (E1, E2, B1...) that ties together the checklist, the
+  // site map, the findings list and the photos. Numbered by area, in report order.
   const counts = new Map<string, number>();
   const issueInfo = new Map<string, { ref: string; title: string; mapTitle: string | null }>();
-  for (const f of inspection.findings) {
+  for (const f of findings) {
     const response = inspection.checklistResponses.find((r) => r.id === f.checklistResponseId);
     const level = levels.find((l) => l.id === f.siteMapLevel);
     const letter = areaLetter(response?.templateItem.section.category ?? categoryOfLevel(level?.name));
@@ -128,14 +164,15 @@ export async function buildReportData(inspectionId: string): Promise<ReportData>
       carried?: "STILL_PRESENT" | "RESOLVED";
     }[]
   >();
-  for (const r of inspection.checklistResponses) {
+  const responses = [...inspection.checklistResponses].sort((a, b) => compareKeys([STATUS_PRIORITY[ratingOf(a)] ?? 9, ...templateOrder(a)], [STATUS_PRIORITY[ratingOf(b)] ?? 9, ...templateOrder(b)]));
+  for (const r of responses) {
     const category = r.templateItem.section.category;
     const items = checklistByCategory.get(category) ?? [];
     // The pictures taken on this checklist item, shown under its answer.
     const photoPaths = await loadPhotos(r.photos.map((p) => p.fileUrl));
     let carriedState: "STILL_PRESENT" | "RESOLVED" | undefined;
     if (carriedItemIds.has(r.templateItemId)) {
-      if (r.status === "NEEDS_ATTENTION") {
+      if (isFlaggedStatus(r.status)) {
         carriedState = "STILL_PRESENT";
         stillPresent += 1;
       } else if (r.status === "SATISFACTORY") {
@@ -144,11 +181,10 @@ export async function buildReportData(inspectionId: string): Promise<ReportData>
       }
     }
     // The issues written up on this item (each with its own description and pictures).
-    const issues = inspection.findings
+    const issues = findings
       .filter((f) => f.checklistResponseId === r.id)
       .map((f) => ({ ref: issueInfo.get(f.id)!.ref, description: f.description, mapTitle: issueInfo.get(f.id)!.mapTitle, photoPaths: findingPhotos.get(f.id) ?? [] }));
-    // An item with an issue written up is never reported as fine.
-    const status = issues.length > 0 ? "NEEDS_ATTENTION" : r.status;
+    const status = ratingOf(r);
     items.push({ title: titleOf(r), status, notes: r.notes, photoPaths, issues, ...(carriedState ? { carried: carriedState } : {}) });
     checklistByCategory.set(category, items);
   }
@@ -213,7 +249,7 @@ export async function buildReportData(inspectionId: string): Promise<ReportData>
 
   const standaloneStill = new Set((carried?.standalone ?? []).map((x) => x.newFindingId).filter((id): id is string => Boolean(id)));
   const stillItemResponseIds = new Set(
-    inspection.checklistResponses.filter((r) => carriedItemIds.has(r.templateItemId) && r.status === "NEEDS_ATTENTION").map((r) => r.id)
+    inspection.checklistResponses.filter((r) => carriedItemIds.has(r.templateItemId) && isFlaggedStatus(r.status)).map((r) => r.id)
   );
   const isCarriedFinding = (f: { id: string; checklistResponseId: string | null }) =>
     standaloneStill.has(f.id) || (f.checklistResponseId !== null && stillItemResponseIds.has(f.checklistResponseId));
@@ -251,7 +287,7 @@ export async function buildReportData(inspectionId: string): Promise<ReportData>
             : [],
       }))
     ),
-    findings: await Promise.all(inspection.findings.map(async (f) => {
+    findings: await Promise.all(findings.map(async (f) => {
       const rec = inspection.recommendations.find((r) => r.findingId === f.id);
       return {
         ref: issueInfo.get(f.id)!.ref,
@@ -266,6 +302,7 @@ export async function buildReportData(inspectionId: string): Promise<ReportData>
     })),
     standaloneRecommendations: inspection.recommendations
       .filter((r) => !r.findingId || !inspection.findings.some((f) => f.id === r.findingId))
+      .sort((a, b) => (PRIORITY_ORDER[a.priority] ?? 9) - (PRIORITY_ORDER[b.priority] ?? 9))
       .map((r) => toReportRecommendation({ ...r, title: titleByPrompt.get(r.title.trim()) ?? r.title })),
     signatures: await Promise.all(inspection.signatures.map(async (s) => ({
       signerType: s.signerType,

@@ -6,6 +6,7 @@ import {
   clampZoom,
   DOOR_REACH,
   seatDoor,
+  severityForStatus,
   DEFAULT_SITE_MAP_VIEW,
   fitView,
   formatFeet,
@@ -358,7 +359,7 @@ export default function SiteMapScreen({ route, navigation }: Props) {
       const finding = addLocalFinding(inspectionId, {
         areaLocation: checklistSummary?.prompt ?? "Checklist issue",
         locationDetail: null,
-        severity: "MEDIUM",
+        severity: severityForStatus(getLocalInspectionDetail(inspectionId)?.checklistResponses.find((r) => r.id === pending.responseId)?.status),
         description: pending.description,
         lat: null,
         lng: null,

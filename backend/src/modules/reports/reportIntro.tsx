@@ -1,6 +1,7 @@
 // @ts-nocheck -- same duplicate @types/react clash as pdfTemplate.tsx (see there).
 // The opening pages of the report: the cover, the welcome from Blue Duck, and
 // "your inspection at a glance". The detail pages are in pdfTemplate.tsx.
+import { isFlaggedStatus, severityForStatus } from "@pest-app/shared";
 import { Defs, Image, LinearGradient, Page, Path, Stop, StyleSheet, Svg, Text, View } from "@react-pdf/renderer";
 import React from "react";
 import { BRAND, LOGO_PATH } from "../../lib/pdfBrand";
@@ -182,23 +183,32 @@ const MAX_LISTED = 5;
 
 // What needs attention, worst first: the written-up findings, then any checklist
 // item marked "needs attention" that has no write-up of its own.
-export function attentionList(data: ReportData): { severity: string | null; title: string; text: string }[] {
-  const findings = [...data.findings]
-    .sort((a, b) => severityOf(a.severity).rank - severityOf(b.severity).rank)
-    .map((f) => ({ severity: f.severity, title: `${f.ref} · ${[f.areaLocation, f.locationDetail].filter(Boolean).join(" - ")}`, text: f.description ?? "" }));
+export function attentionList(data: ReportData): { rank: number; severity: string; title: string; text: string }[] {
+  const findings = data.findings.map((f) => ({
+    rank: severityOf(f.severity).rank,
+    severity: f.severity as string,
+    title: `${f.ref} · ${[f.areaLocation, f.locationDetail].filter(Boolean).join(" - ")}`,
+    text: f.description ?? "",
+  }));
   const unwritten = data.checklistSections.flatMap((section) =>
     section.items
-      .filter((i) => i.status === "NEEDS_ATTENTION" && !(i.issues ?? []).length)
-      .map((i) => ({ severity: null, title: i.title, text: i.notes?.trim() || NO_DETAILS }))
+      .filter((i) => isFlaggedStatus(i.status) && !(i.issues ?? []).length)
+      .map((i) => ({
+        rank: severityOf(severityForStatus(i.status)).rank,
+        severity: severityForStatus(i.status) as string,
+        title: i.title,
+        text: i.notes?.trim() || NO_DETAILS,
+      }))
   );
-  return [...findings, ...unwritten];
+  // Most urgent first; otherwise the order of the report.
+  return [...findings, ...unwritten].sort((a, b) => a.rank - b.rank);
 }
 
 export function SummaryPage({ data }: { data: ReportData }) {
   const items = data.checklistSections.flatMap((section) => section.items);
   const checked = items.filter((i) => i.status !== "NOT_APPLICABLE").length;
   const attention = attentionList(data);
-  const urgent = data.findings.filter((f) => severityOf(f.severity).rank <= 1).length;
+  const urgent = attention.filter((a) => a.rank <= 1).length;
   const skipped = data.skippedSections.filter((k) => k.kind === "NOT_ACCESSIBLE").length;
   const stats: [number, string, string][] = [
     [checked, "items checked", BRAND.deepBlue],
@@ -238,7 +248,7 @@ export function SummaryPage({ data }: { data: ReportData }) {
       ) : null}
       <Text style={s.subhead}>{attention.length ? "What needs your attention" : "Nothing was marked as needing attention"}</Text>
       {attention.slice(0, MAX_LISTED).map((a, i) => {
-        const sev = a.severity ? severityOf(a.severity) : { label: "Check", color: "#8F4700", fill: "#FFF0DC" };
+        const sev = severityOf(a.severity);
         return (
           <View key={i} style={s.priority} wrap={false}>
             <Text style={[s.pill, { color: sev.color, backgroundColor: sev.fill }]}>{sev.label.toUpperCase()}</Text>

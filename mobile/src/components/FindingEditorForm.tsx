@@ -1,4 +1,4 @@
-import { FINDING_NOTES_GUIDANCE, Severity } from "@pest-app/shared";
+import { FINDING_NOTES_GUIDANCE, Severity, severityForStatus } from "@pest-app/shared";
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-speech-recognition";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Image, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
@@ -93,7 +93,12 @@ export function FindingEditorForm({
 
   const [areaLocation, setAreaLocation] = useState(existingFinding?.areaLocation ?? checklistSummary?.prompt ?? "");
   const [locationDetail, setLocationDetail] = useState(existingFinding?.locationDetail ?? "");
-  const [severity, setSeverity] = useState<string>(existingFinding?.severity ?? Severity.MEDIUM);
+  const [severity, setSeverity] = useState<string>(
+    existingFinding?.severity ??
+      (fromChecklistResponseId
+        ? severityForStatus(getLocalInspectionDetail(inspectionId)?.checklistResponses.find((r) => r.id === fromChecklistResponseId)?.status)
+        : Severity.MEDIUM)
+  );
   const [description, setDescription] = useState(existingFinding?.description ?? checklistSummary?.notes ?? "");
   const [photos, setPhotos] = useState<string[]>(existingPhotoUris.length > 0 ? existingPhotoUris : checklistSummary?.photos.map((p) => p.localUri) ?? []);
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(

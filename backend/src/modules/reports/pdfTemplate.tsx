@@ -6,7 +6,7 @@
 // checking); ReportData below stays fully typed and is what callers rely on.
 import { Document, Image, Line, Link, Page, Polygon, Rect, StyleSheet, Svg, Text, View } from "@react-pdf/renderer";
 import React from "react";
-import { CHECKLIST_CATEGORY_LABEL, captionOffset, formatFeet, gridFeet, resolveGrid, symbolDrawing } from "@pest-app/shared";
+import { CHECKLIST_CATEGORY_LABEL, captionOffset, formatFeet, isFlaggedStatus, gridFeet, resolveGrid, symbolDrawing } from "@pest-app/shared";
 import { BRAND, registerBrandFonts } from "../../lib/pdfBrand";
 import { CoverPage, SummaryPage, WelcomePage } from "./reportIntro";
 import { PageFrame, frameStyles } from "./reportFrame";
@@ -104,6 +104,7 @@ const styles = StyleSheet.create({
   photo: { width: 90, height: 90, borderRadius: 4, objectFit: "cover" },
   // The Photo Gallery: each photo large enough to inspect, two to a page.
   galleryItem: { marginBottom: 10, borderBottomWidth: 1, borderBottomColor: "#EAF0F8", paddingBottom: 6 },
+  galleryLast: { marginBottom: 0, borderBottomWidth: 0, paddingBottom: 0 },
   galleryCaption: { fontSize: 10, color: "#2C4068", marginBottom: 4 },
   galleryPhoto: { width: "100%", maxHeight: 255, objectFit: "contain", backgroundColor: "#F3F7FC", borderRadius: 4 },
   galleryBack: { fontSize: 9, color: "#B35A00", marginTop: 4 },
@@ -124,7 +125,8 @@ function severityStyle(severity: string) {
 const plain = (code: string) => code.charAt(0) + code.slice(1).toLowerCase().replace(/_/g, " ");
 
 const CHECKLIST_STATUS: Record<string, { label: string; color: string; backgroundColor: string }> = {
-  SATISFACTORY: { label: "NO VISIBLE ISSUES", color: "#006352", backgroundColor: "#E0F3EE" },
+  SATISFACTORY: { label: "SATISFACTORY", color: "#006352", backgroundColor: "#E0F3EE" },
+  MEDIUM: { label: "MEDIUM", color: "#8F4700", backgroundColor: "#FFF0DC" },
   NEEDS_ATTENTION: { label: "NEEDS ATTENTION", color: "#B03024", backgroundColor: "#FBE3E1" },
   NOT_APPLICABLE: { label: "NOT APPLICABLE", color: "#51668A", backgroundColor: "#EEF2F8" },
 };
@@ -430,7 +432,7 @@ function PhotoRow({ photos }: { photos: ReportImage[] }) {
 // (see reportWording.ts).
 function ChecklistItemRow({ item }: { item: ReportChecklistItem }) {
   const issues = item.issues ?? [];
-  const attention = item.status === "NEEDS_ATTENTION";
+  const attention = isFlaggedStatus(item.status);
   const note = item.notes?.trim();
   // The note is often the same words as the issue written from it: print it once.
   const extraNote = note && !issues.some((i) => i.description?.trim() === note) ? note : null;
@@ -793,7 +795,13 @@ export function InspectionReportDocument({ data }: { data: ReportData }) {
             <Text style={styles.sectionTitle}>Photo Gallery</Text>
             <Text style={[styles.cardMeta, { marginBottom: 8 }]}>Tap "Back to report" under a photo to return to where it appears.</Text>
             {data.gallery.map((p, i) => (
-              <View key={i} id={p.id} style={styles.galleryItem} wrap={false}>
+              <View
+                key={i}
+                id={p.id}
+                // No gap under the last one: on a full page it spills onto a blank page.
+                style={[styles.galleryItem, i === data.gallery.length - 1 ? styles.galleryLast : {}]}
+                wrap={false}
+              >
                 <Text style={styles.galleryCaption}>{p.caption}</Text>
                 <Image src={{ data: p.data, format: p.format }} style={styles.galleryPhoto} />
                 <Link src={`#${p.id}-t`} style={styles.galleryBack}>

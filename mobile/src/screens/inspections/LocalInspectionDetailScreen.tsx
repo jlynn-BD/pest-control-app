@@ -136,7 +136,7 @@ export default function LocalInspectionDetailScreen({ route }: Props) {
                 <Text style={styles.cardTitle}>{item.prompt}</Text>
                 <Badge
                   label={CHECKLIST_STATUS_LABEL[item.status] ?? item.status}
-                  tone={item.status === "NEEDS_ATTENTION" ? "danger" : item.status === "SATISFACTORY" ? "success" : "default"}
+                  tone={item.status === "NEEDS_ATTENTION" ? "danger" : item.status === "MEDIUM" ? "warning" : item.status === "SATISFACTORY" ? "success" : "default"}
                 />
               </View>
               {item.notes ? <Text style={styles.body}>{item.notes}</Text> : null}

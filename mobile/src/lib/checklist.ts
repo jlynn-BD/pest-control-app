@@ -7,6 +7,7 @@ import { CHECKLIST_CATEGORY_DISPLAY_ORDER } from "@pest-app/shared";
 
 export const CHECKLIST_STATUS_LABEL: Record<string, string> = {
   SATISFACTORY: "Satisfactory",
+  MEDIUM: "Medium",
   NEEDS_ATTENTION: "Needs Attention",
   NOT_APPLICABLE: "N/A",
 };

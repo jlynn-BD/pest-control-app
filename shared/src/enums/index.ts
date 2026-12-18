@@ -144,6 +144,7 @@ export type TemplateSectionCategory = (typeof TemplateSectionCategory)[keyof typ
 
 export const ChecklistResponseStatus = {
   SATISFACTORY: "SATISFACTORY",
+  MEDIUM: "MEDIUM",
   NEEDS_ATTENTION: "NEEDS_ATTENTION",
   NOT_APPLICABLE: "NOT_APPLICABLE",
 } as const;

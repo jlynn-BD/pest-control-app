@@ -112,7 +112,7 @@ export default function InspectionWizardScreen({ route, navigation }: Props) {
   const previouslyMarkedElsewhere = step.applicable === false && !mySkip;
   const notAccessible = mySkip?.kind === "NOT_ACCESSIBLE";
   const myAreaPhotos = sectionPhotos.filter((p) => p.sectionCategory === step.category);
-  // Items in this area marked "Issues" with no issue recorded yet.
+  // Items in this area rated Medium or Needs Attention with no issue recorded yet.
   const liveDetail = getLocalInspectionDetail(inspectionId);
   const stepItemIds = new Set(
     (liveDetail?.inspection.templateId ? getCachedTemplateSections(liveDetail.inspection.templateId) : [])
@@ -354,7 +354,7 @@ export default function InspectionWizardScreen({ route, navigation }: Props) {
 
       {openIssues > 0 ? (
         <Text style={styles.openIssueHint}>
-          {openIssues} item{openIssues === 1 ? "" : "s"} marked Issues still need the issue written and added to the site map.
+          {openIssues} item{openIssues === 1 ? "" : "s"} rated Medium or Needs Attention still need the issue written and added to the site map.
         </Text>
       ) : null}
       {!step.resolved ? (
