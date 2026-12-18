@@ -1,4 +1,4 @@
-import { captionOffset, DEFAULT_SITE_MAP_VIEW, formatFeet, gridFeet, resolveGrid, symbolDrawing } from "@pest-app/shared";
+import { captionOffset, DEFAULT_SITE_MAP_VIEW, formatFeet, gridFeet, isRoom, resolveGrid, roomNameSpot, roomWalls, shapeBox, symbolDrawing } from "@pest-app/shared";
 import type { SiteMapAnnotation, SiteMapAnnotationType, SiteMapGrid, SiteMapView } from "@pest-app/shared";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { LayoutChangeEvent, PanResponder, Platform, Pressable, StyleSheet, Text, View } from "react-native";
@@ -10,7 +10,8 @@ import { MapScrollbar, SCROLLBAR_THICKNESS } from "./MapScrollbars";
 import { colors } from "./ui";
 
 // "marker": tap the map to say where an issue is (the issue's X goes there).
-export type SiteMapMode = "view" | "arrow" | "wall" | "label" | "annotate" | "measure" | "grid" | "pan" | "marker";
+// "room": drag corner to corner to draw a room.
+export type SiteMapMode = "view" | "room" | "arrow" | "wall" | "label" | "annotate" | "measure" | "grid" | "pan" | "marker";
 
 // Was previously rendered as an absolutely-positioned overlay INSIDE the
 // canvas (bottom edge, full width) - a technician found that box sitting
@@ -23,6 +24,8 @@ export function siteMapHintText(mode: SiteMapMode, annotationType?: SiteMapAnnot
   switch (mode) {
     case "arrow":
       return "Drag on the image to draw an arrow to the issue";
+    case "room":
+      return "Drag from one corner of the room to the opposite corner";
     case "wall":
       return chaining
         ? "Tap the next corner. Tap the last corner again when this run of walls is done"
@@ -460,6 +463,7 @@ function applyDrag(base: Geometry, kind: HandleKind, dxn: number, dyn: number): 
 const AIM_COLOR = "#E67300";
 // Distance lines and their readouts.
 export const MEASURE_COLOR = "#0079FF";
+const ROOM_FILL = "#DCE8F7";
 
 // Mouse users see an open hand over anything draggable.
 // Crosshair cursor over the map while a drawing tool is active.
@@ -556,6 +560,7 @@ function SiteMapCanvasInner({
   onArrowMove,
   onCaptionChange,
   onMeasureDrawn,
+  onRoomDrawn,
   onGridChange,
   onPanLive,
   onPanEnd,
@@ -613,6 +618,8 @@ function SiteMapCanvasInner({
   grid?: SiteMapGrid;
   // "measure" mode: a distance was dragged out between two points.
   onMeasureDrawn?: (start: Point, end: Point) => void;
+  // "room" mode: a room was dragged out corner to corner.
+  onRoomDrawn?: (start: Point, end: Point) => void;
   // "grid" mode: the grid was dragged to a new position.
   onGridChange?: (grid: SiteMapGrid) => void;
   // "pan" mode: how far the finger has dragged the map so far (fractions of the
@@ -675,19 +682,20 @@ function SiteMapCanvasInner({
   // can snap to.
   function wallEnds(excludeId?: string): Pt[] {
     const out: Pt[] = [];
-    for (const l of [...savedLines, ...pendingLines]) {
+    // Room corners count too, so the next room sits flush against its neighbour.
+    for (const l of [...savedLines, ...pendingLines, ...roomWalls(annotations.filter((a) => a.id !== excludeId))]) {
       if (l.id === excludeId) continue;
       out.push({ x: l.x1, y: l.y1 }, { x: l.x2, y: l.y2 });
     }
     return out;
   }
-  const snapsNow = snap && (mode === "wall" || mode === "measure" || (mode === "annotate" && annotationType === "rect"));
+  const snapsNow = snap && (mode === "wall" || mode === "measure" || mode === "room" || (mode === "annotate" && annotationType === "rect"));
   // Pixel-space wrapper for the drawing gesture.
   function snapPixels(p: Point, from?: Point): Point {
     if (!snapsNow || size.width === 0 || size.height === 0) return p;
     const n = snapNormalized(
       { x: p.x / size.width, y: p.y / size.height },
-      mode === "wall" || mode === "measure" ? wallEnds() : [],
+      mode === "wall" || mode === "measure" || mode === "room" ? wallEnds() : [],
       size.width,
       size.height,
       from && (mode === "wall" || mode === "measure") ? { x: from.x / size.width, y: from.y / size.height } : undefined,
@@ -727,7 +735,9 @@ function SiteMapCanvasInner({
       if (mode === "view" && a.id === selectedAnnotationId) continue;
       let d = distToElement(tapX, tapY, a, elementKind(a), W, H);
       // A tap inside a symbol means the symbol, even when it sits on a wall.
-      if (a.symbol && d <= 12) d = Math.min(d, 4);
+      if (a.symbol && !isRoom(a) && d <= 12) d = Math.min(d, 4);
+      // A room is the background: anything drawn in it is picked first.
+      if (isRoom(a) && d >= 12) d += 1;
       if (d < bestD) {
         bestD = d;
         best = { kind: "annotation", id: a.id };
@@ -765,6 +775,7 @@ function SiteMapCanvasInner({
       if (mode === "arrow") onArrowDrawn?.(norm.start, norm.end);
       else if (mode === "wall") onWallDrawn?.(norm.start, norm.end);
       else if (mode === "measure") onMeasureDrawn?.(norm.start, norm.end);
+      else if (mode === "room") onRoomDrawn?.(norm.start, norm.end);
       else if (gestureMode === "pan") onPanEnd?.(norm.end.x - norm.start.x, norm.end.y - norm.start.y);
       else if (mode === "grid") {
         // Dragging the map slides the grid by the same distance.
@@ -783,7 +794,8 @@ function SiteMapCanvasInner({
       else if (mode === "annotate" && annotationType === "x" && annotationColor) {
         // Tapping an X (or any shape) already on the map picks that one up instead
         // of dropping another X on top of it.
-        const hit = shownAnnotations.find((a) => distToElement(point.x, point.y, a, elementKind(a), size.width, size.height) < 28);
+        // (Not a room: an X goes inside those.)
+        const hit = shownAnnotations.find((a) => !isRoom(a) && distToElement(point.x, point.y, a, elementKind(a), size.width, size.height) < 28);
         if (hit) onAnnotationPress?.(hit.id);
         else onAnnotationDrawn?.("x", annotationColor, norm, norm);
       }
@@ -847,7 +859,7 @@ function SiteMapCanvasInner({
         const p = snapNormalized(moved, ends, W, H, fixed, grid);
         g = handle === "p1" ? { ...raw, x1: p.x, y1: p.y } : { ...raw, x2: p.x, y2: p.y };
       } else if (snap && (handle === "tl" || handle === "tr" || handle === "bl" || handle === "br")) {
-        const p = snapNormalized({ x: raw.x1, y: raw.y1 }, [], W, H, undefined, grid);
+        const p = snapNormalized({ x: raw.x1, y: raw.y1 }, selAnn && isRoom(selAnn) ? wallEnds(target.id) : [], W, H, undefined, grid);
         const x2 = raw.x2 ?? raw.x1;
         const y2 = raw.y2 ?? raw.y1;
         // Skip the snap if it would squash the shape below its minimum size.
@@ -855,7 +867,7 @@ function SiteMapCanvasInner({
       } else if (snap && handle === "move") {
         // Slide so the shape's first corner / wall end lands on the grid or a wall end.
         const first = { x: raw.x1, y: raw.y1 };
-        const p = snapNormalized(first, isWall ? wallEnds(target.id) : [], W, H, undefined, grid);
+        const p = snapNormalized(first, isWall || (selAnn && isRoom(selAnn)) ? wallEnds(target.id) : [], W, H, undefined, grid);
         g = applyDrag(base, "move", dx / W + (p.x - first.x), dy / H + (p.y - first.y));
       }
       let also: { id: string; g: Required<Geometry> }[] = [];
@@ -901,7 +913,7 @@ function SiteMapCanvasInner({
     const maxY = Math.max(shown.y1, sy2) * H;
     const handles: { key: HandleKind; x: number; y: number }[] = isPoint
       ? []
-      : selAnn?.symbol
+      : selAnn?.symbol && !isRoom(selAnn)
         ? [{ key: "br", x: maxX + 14, y: maxY + 14 }]
       : isRect
         ? [
@@ -997,6 +1009,39 @@ function SiteMapCanvasInner({
     );
   }
 
+  // What a room's name should keep clear of: symbols with their names, issue marks
+  // and free labels.
+  function roomObstacles() {
+    const W = size.width;
+    const H = size.height;
+    return [
+      ...shownAnnotations
+        .filter((a) => a.symbol && !isRoom(a))
+        .map((a) => {
+          const b = shapeBox(a);
+          return b;
+        }),
+      // Shape and symbol names: they start at the shape's left edge (or wherever
+      // they were dragged to) and are often wider than the shape.
+      ...shownAnnotations
+        .filter((a) => a.type === "rect" && a.label && !isRoom(a))
+        .map((a) => {
+          const offset = captionOffset(annotations.find((x) => x.id === a.id) ?? a);
+          return {
+            x: Math.min(a.x1, a.x2 ?? a.x1) + offset.dx + 6 / W,
+            y: Math.min(a.y1, a.y2 ?? a.y1) + offset.dy + 4 / H,
+            w: Math.min(140, a.label!.length * 6.5 + 8) / W,
+            h: 16 / H,
+          };
+        }),
+      ...shownArrows.flatMap((a) => [
+        { x: a.endX - 12 / W, y: a.endY - 12 / H, w: 24 / W, h: 24 / H },
+        { x: a.startX - 40 / W, y: a.startY - 12 / H, w: 80 / W, h: 24 / H },
+      ]),
+      ...shownLabels.map((l) => ({ x: l.x - 30 / W, y: l.y - 12 / H, w: 60 / W, h: 24 / H })),
+    ];
+  }
+
   // Press and drag an issue's label or its X to move the whole marker.
   function arrowDragProps(a: SiteMapArrow) {
     const orig = arrows.find((x) => x.id === a.id) ?? a;
@@ -1084,6 +1129,24 @@ function SiteMapCanvasInner({
                 );
               })()
             : null}
+          {/* Rooms are the floor of the plan: walls, stairs and marks sit on top. */}
+          {shownAnnotations.filter(isRoom).map((a) => {
+            const b = shapeBox(a);
+            const selected = a.id === selectedAnnotationId;
+            return (
+              <Rect
+                key={`room-${a.id}`}
+                x={b.x * size.width}
+                y={b.y * size.height}
+                width={b.w * size.width}
+                height={b.h * size.height}
+                fill={ROOM_FILL}
+                fillOpacity={0.6}
+                stroke={selected ? colors.danger : colors.text}
+                strokeWidth={selected ? 3 : 2.5}
+              />
+            );
+          })}
           {shownWalls.map((l) => (
             <SvgLine
               key={`wall-${l.id}`}
@@ -1199,7 +1262,18 @@ function SiteMapCanvasInner({
           })}
           {dropPreview ? symbolShapes(dropPreview, size) : null}
           {live && gestureMode !== "pan" && mode !== "grid" ? (
-            mode === "annotate" && annotationType === "rect" ? (
+            mode === "room" ? (
+              <Rect
+                x={Math.min(live.start.x, live.end.x)}
+                y={Math.min(live.start.y, live.end.y)}
+                width={Math.abs(live.end.x - live.start.x)}
+                height={Math.abs(live.end.y - live.start.y)}
+                stroke={colors.text}
+                strokeWidth={2.5}
+                fill={ROOM_FILL}
+                fillOpacity={0.6}
+              />
+            ) : mode === "annotate" && annotationType === "rect" ? (
               <Rect
                 x={Math.min(live.start.x, live.end.x)}
                 y={Math.min(live.start.y, live.end.y)}
@@ -1350,7 +1424,11 @@ function SiteMapCanvasInner({
           clean up a duplicate/misplaced X immediately without first
           backing out of X-mark mode. */}
       {size.width > 0 && (mode === "view" || (mode === "annotate" && annotationType === "x"))
-        ? shownAnnotations.filter((a) => !(mode === "view" && (a.id === selectedAnnotationId || (a.symbol && onAnnotationChange)))).map((a) => (
+        ? shownAnnotations
+            .filter((a) => !(mode === "view" && (a.id === selectedAnnotationId || (a.symbol && !isRoom(a) && onAnnotationChange))))
+            // With the X tool on, a tap in a room places the X there.
+            .filter((a) => !(mode === "annotate" && isRoom(a)))
+            .map((a) => (
             <Pressable
               key={`ann-hit-${a.id}`}
               onPress={(e) => {
@@ -1366,7 +1444,8 @@ function SiteMapCanvasInner({
       {/* A symbol is dragged straight away, no selecting first (not on read-only maps). */}
       {size.width > 0 && mode === "view" && onAnnotationChange
         ? shownAnnotations
-            .filter((a) => a.symbol && a.id !== selectedAnnotationId)
+            // A room is dragged only once it is selected, so moving the map never moves it.
+            .filter((a) => a.symbol && !isRoom(a) && a.id !== selectedAnnotationId)
             .map((a) => {
               const own = annotations.find((x) => x.id === a.id) ?? a;
               const box = annotationHitRect(a, size.width, size.height, 4);
@@ -1402,6 +1481,7 @@ function SiteMapCanvasInner({
               shownAnnotations.some(
                 (s) =>
                   s.symbol &&
+                  !isRoom(s) &&
                   a.endX >= Math.min(s.x1, s.x2 ?? s.x1) &&
                   a.endX <= Math.max(s.x1, s.x2 ?? s.x1) &&
                   a.endY >= Math.min(s.y1, s.y2 ?? s.y1) &&
@@ -1418,6 +1498,22 @@ function SiteMapCanvasInner({
             ))
         : null}
       {size.width > 0 && mode === "view" ? renderLabelDragHandle() : null}
+      {/* Room names, in the middle of the room unless stairs or a mark are there.
+          Not touchable: a tap goes to the room underneath. */}
+      {size.width > 0
+        ? shownAnnotations.filter(isRoom).map((a) => {
+            const box = shapeBox(a);
+            const width = Math.max(44, Math.min(130, box.w * size.width - 4));
+            const spot = roomNameSpot(box, roomObstacles(), { x: Math.min(width, 80) / 2 / size.width, y: 9 / size.height });
+            return (
+              <View key={`room-name-${a.id}`} pointerEvents="none" style={[styles.roomName, { width, left: spot.x * size.width - width / 2, top: spot.y * size.height - 9 }]}>
+                <Text style={[styles.roomNameText, a.label ? null : styles.roomNameMissing]} numberOfLines={2}>
+                  {a.label || "Name this room"}
+                </Text>
+              </View>
+            );
+          })
+        : null}
       {/* A shape's own name, if it has one - rendered inside its box so a
           technician doesn't need a separate floating label just to name it
           (see the "Shape" selection panel in SiteMapScreen for editing it).
@@ -1425,7 +1521,7 @@ function SiteMapCanvasInner({
           already handles taps and drags. */}
       {size.width > 0
         ? shownAnnotations
-            .filter((a) => a.type === "rect" && a.label)
+            .filter((a) => a.type === "rect" && a.label && !isRoom(a))
             .map((a) => {
               const own = annotations.find((x) => x.id === a.id) ?? a;
               const live = draftCaption && draftCaption.id === a.id ? draftCaption : null;
@@ -1737,6 +1833,9 @@ const styles = StyleSheet.create({
   },
   shapeCaptionText: { fontSize: 11, fontWeight: "700", color: colors.text },
   wallHitArea: { position: "absolute" },
+  roomName: { position: "absolute", alignItems: "center" },
+  roomNameText: { fontSize: 12, fontWeight: "700", color: colors.text, textAlign: "center" },
+  roomNameMissing: { color: colors.textMuted, fontStyle: "italic", fontWeight: "500" },
   handleTouch: { position: "absolute", width: 56, height: 56, alignItems: "center", justifyContent: "center" },
   handleDot: { width: 26, height: 26, borderRadius: 13, backgroundColor: "#fff", borderWidth: 4, borderColor: colors.primary },
 });

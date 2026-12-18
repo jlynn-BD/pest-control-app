@@ -187,7 +187,7 @@ export function attentionList(data: ReportData): { rank: number; severity: strin
   const findings = data.findings.map((f) => ({
     rank: severityOf(f.severity).rank,
     severity: f.severity as string,
-    title: `${f.ref} · ${[f.areaLocation, f.locationDetail].filter(Boolean).join(" - ")}`,
+    title: `${f.ref} · ${[f.areaLocation, f.room, f.locationDetail].filter(Boolean).join(" - ")}`,
     text: f.description ?? "",
   }));
   const unwritten = data.checklistSections.flatMap((section) =>

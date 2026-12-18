@@ -35,9 +35,12 @@ const s = StyleSheet.create({
   keyText: { fontSize: 7.5, lineHeight: 1.4, textAlign: "center", color: "#2C4068" },
   legend: { flexDirection: "row", justifyContent: "center", flexWrap: "wrap", gap: 8, marginTop: 5 },
   legendItem: { flexDirection: "row", alignItems: "center" },
-  swatch: { width: 10, height: 3, marginRight: 3 },
+  swatch: { width: 8, height: 8, borderRadius: 4, marginRight: 3 },
   legendText: { fontSize: 7.5, fontWeight: 700 },
   strip: { flexDirection: "row", gap: 14, marginBottom: 8 },
+  where: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, marginBottom: 6 },
+  whereLabel: { fontSize: 8.5, color: BRAND.textMuted },
+  whereItem: { fontSize: 8.5, fontWeight: 700, backgroundColor: "#F3F7FC", borderRadius: 3, paddingVertical: 2, paddingHorizontal: 6 },
   stripItem: { flexDirection: "row", alignItems: "center" },
   stripLabel: { fontSize: 8.5, color: BRAND.textMuted, marginRight: 5 },
   stripValue: { fontSize: 10, fontWeight: 700, backgroundColor: "#F3F7FC", borderRadius: 3, paddingVertical: 3, paddingHorizontal: 12 },
@@ -182,7 +185,11 @@ function InspectionReportPage({ data, panel }: { data: ReportData; panel: Report
   // so the page still fits on one sheet.
   const extra = (text: string, perLine: number) => Math.max(0, Math.ceil(text.length / perLine) - 1);
   const extraLines = Math.max(extra(data.customerName, 38) + extra(address.street, 32), extra(cityLine, 34));
-  const mapHeight = Math.max(240, 372 - 16 * extraLines);
+  // "Which room is it in?" answered in words, in the order of the issue numbers.
+  const located = marks.filter((a) => a.room).sort((a, b) => a.label.localeCompare(b.label, "en", { numeric: true }));
+  const listed = located.slice(0, 12);
+  const whereHeight = listed.length ? 16 * Math.ceil(listed.length / 4) + 6 : 0;
+  const mapHeight = Math.max(240, 372 - 16 * extraLines - whereHeight);
   return (
     <Page size="LETTER" style={frameStyles.page}>
       <PageFrame data={data} />
@@ -248,6 +255,18 @@ function InspectionReportPage({ data, panel }: { data: ReportData; panel: Report
           </View>
         ) : null}
       </View>
+
+      {listed.length ? (
+        <View style={s.where}>
+          <Text style={s.whereLabel}>Where each issue is</Text>
+          {listed.map((a) => (
+            <Text key={a.label} style={s.whereItem}>
+              {a.label} · {a.room}
+            </Text>
+          ))}
+          {located.length > listed.length ? <Text style={s.whereLabel}>+{located.length - listed.length} more in the findings</Text> : null}
+        </View>
+      ) : null}
 
       {panel ? (
         // 548pt is the full width between the page margins.

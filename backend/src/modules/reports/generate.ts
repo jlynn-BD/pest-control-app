@@ -1,7 +1,7 @@
 import { renderToBuffer } from "@react-pdf/renderer";
 import sharp from "sharp";
 import React from "react";
-import { CHECKLIST_CATEGORY_DISPLAY_ORDER, CHECKLIST_CATEGORY_LABEL, carriedIssueItemIds, fitView, parseCarriedIssues, getSiteMapLevelRank, levelPoints, parseRawSketch, resolveGrid, visibleSketch, isFlaggedStatus, STATUS_PRIORITY } from "@pest-app/shared";
+import { CHECKLIST_CATEGORY_DISPLAY_ORDER, CHECKLIST_CATEGORY_LABEL, carriedIssueItemIds, fitView, parseCarriedIssues, getSiteMapLevelRank, levelPoints, roomNameAt, parseRawSketch, resolveGrid, visibleSketch, isFlaggedStatus, STATUS_PRIORITY } from "@pest-app/shared";
 import { generateId } from "../../lib/id";
 import { prisma } from "../../lib/prisma";
 import { storage } from "../../lib/storage";
@@ -131,15 +131,19 @@ export async function buildReportData(inspectionId: string): Promise<ReportData>
   // Every issue gets a reference (E1, E2, B1...) that ties together the checklist, the
   // site map, the findings list and the photos. Numbered by area, in report order.
   const counts = new Map<string, number>();
-  const issueInfo = new Map<string, { ref: string; title: string; mapTitle: string | null }>();
+  const issueInfo = new Map<string, { ref: string; title: string; mapTitle: string | null; room: string | null }>();
   for (const f of findings) {
     const response = inspection.checklistResponses.find((r) => r.id === f.checklistResponseId);
     const level = levels.find((l) => l.id === f.siteMapLevel);
     const letter = areaLetter(response?.templateItem.section.category ?? categoryOfLevel(level?.name));
     counts.set(letter, (counts.get(letter) ?? 0) + 1);
     const onMap = f.floorPlanX != null && f.floorPlanY != null && f.siteMapArrowStartX != null && f.siteMapArrowStartY != null;
-    const mapTitle = !onMap ? null : inspection.property.siteMapImageUrl ? "Site Map" : level ? `Site Map — ${level.name}` : null;
-    issueInfo.set(f.id, { ref: `${letter}${counts.get(letter)}`, title: issueTitle(f.areaLocation, response && titleOf(response), titleByPrompt), mapTitle });
+    // The room the issue's X is in, on a drawn floor plan.
+    const room = onMap && level && !inspection.property.siteMapImageUrl ? roomNameAt(level.annotations, { x: f.floorPlanX!, y: f.floorPlanY! }) : null;
+    const mapTitle = !onMap ? null : inspection.property.siteMapImageUrl ? "Site Map" : level ? `Site Map — ${level.name}${room ? ` (${room})` : ""}` : null;
+    // Not said twice when the technician also typed the room as the location.
+    const repeated = Boolean(room) && f.locationDetail?.trim().toLowerCase() === room!.toLowerCase();
+    issueInfo.set(f.id, { ref: `${letter}${counts.get(letter)}`, title: issueTitle(f.areaLocation, response && titleOf(response), titleByPrompt), mapTitle, room: repeated ? null : room });
   }
 
   // Follow-up inspection: what the earlier inspection found, to say which issues remain.
@@ -202,6 +206,8 @@ export async function buildReportData(inspectionId: string): Promise<ReportData>
     endX: f.floorPlanX!,
     endY: f.floorPlanY!,
     label: issueInfo.get(f.id)!.ref,
+    // (Read from the plan itself, so it shows here even when the location text repeats it.)
+    room: inspection.property.siteMapImageUrl ? null : roomNameAt(levels.find((l) => l.id === f.siteMapLevel)?.annotations ?? [], { x: f.floorPlanX!, y: f.floorPlanY! }),
     severity: f.severity,
   });
 
@@ -309,6 +315,7 @@ export async function buildReportData(inspectionId: string): Promise<ReportData>
       return {
         ref: issueInfo.get(f.id)!.ref,
         areaLocation: issueInfo.get(f.id)!.title,
+        room: issueInfo.get(f.id)!.room,
         locationDetail: f.locationDetail,
         severity: f.severity,
         description: f.description,
@@ -349,7 +356,7 @@ export async function buildReportData(inspectionId: string): Promise<ReportData>
   );
   report.skippedSections.forEach((s) => (s.photoPaths ?? []).forEach((img) => tag(img, `${CHECKLIST_CATEGORY_LABEL[s.category] ?? s.category}: not accessible`)));
   // Pictures already placed under their checklist item keep that gallery entry.
-  report.findings.forEach((f) => f.photoPaths.forEach((img) => (img.id ? undefined : tag(img, `${f.ref} · ${f.areaLocation}${f.locationDetail ? ` — ${f.locationDetail}` : ""}`))));
+  report.findings.forEach((f) => f.photoPaths.forEach((img) => (img.id ? undefined : tag(img, `${f.ref} · ${f.areaLocation}${f.room ? ` — ${f.room}` : ""}${f.locationDetail ? ` — ${f.locationDetail}` : ""}`))));
   return report;
 }
 

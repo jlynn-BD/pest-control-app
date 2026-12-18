@@ -6,6 +6,7 @@ export * from "./siteMapMerge";
 export * from "./siteMapGrid";
 export * from "./siteMapView";
 export * from "./siteMapSymbols";
+export * from "./siteMapRooms";
 export * from "./checklistRating";
 
 // Findings describe evidence, entry points, and risk factors as guidance

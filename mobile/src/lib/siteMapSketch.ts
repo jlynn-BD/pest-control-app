@@ -1,4 +1,4 @@
-import { fitView, getSiteMapLevelRank, levelPoints, parseRawSketch, visibleSketch } from "@pest-app/shared";
+import { fitView, getSiteMapLevelRank, isRoom, levelPoints, parseRawSketch, visibleSketch } from "@pest-app/shared";
 import type { SiteMapGrid, SiteMapSketch, SiteMapView } from "@pest-app/shared";
 import type { SiteMapArrow } from "../components/ArrowCanvas";
 
@@ -78,10 +78,10 @@ export function buildSiteMapPanels(imageUri: string | null, sketch: SiteMapSketc
 }
 
 // Is there a property diagram to work from? A photo of the plan, or a drawn map
-// with at least one wall on it. This is what the technician needs before they
+// with at least one wall or room on it. This is what the technician needs before they
 // can confirm "property measured" (the mandatory first inspection step).
 export function propertyHasPlan(property: { siteMapLocalUri?: string | null; siteMapImageUrl?: string | null; siteMapSketchJson?: string | null } | null | undefined): boolean {
   if (!property) return false;
   if (property.siteMapLocalUri || property.siteMapImageUrl) return true;
-  return parseSiteMapSketch(property.siteMapSketchJson).levels.some((l) => l.lines.length > 0);
+  return parseSiteMapSketch(property.siteMapSketchJson).levels.some((l) => l.lines.length > 0 || l.annotations.some(isRoom));
 }

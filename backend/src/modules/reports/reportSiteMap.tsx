@@ -3,23 +3,16 @@
 // plan) with symbols, names and issue marks, sized to the space it is given.
 import { Image, Line, Polygon, Rect, StyleSheet, Svg, Text, View } from "@react-pdf/renderer";
 import React from "react";
-import { captionOffset, clampZoom, formatFeet, gridFeet, levelPoints, resolveGrid, symbolDrawing } from "@pest-app/shared";
+import { captionOffset, clampZoom, formatFeet, gridFeet, isRoom, levelPoints, resolveGrid, roomNameSpot, shapeBox, symbolDrawing } from "@pest-app/shared";
 import { BRAND } from "../../lib/pdfBrand";
 import type { ReportSiteMapPanel } from "./pdfTemplate";
 
 const styles = StyleSheet.create({
   siteMapImage: { position: "absolute", top: 0, left: 0, width: "100%", height: "100%", objectFit: "cover" },
-  siteMapLabel: {
-    position: "absolute",
-    width: 24,
-    textAlign: "center",
-    fontSize: 8.5,
-    fontWeight: 700,
-    backgroundColor: "rgba(255,255,255,0.9)",
-    borderRadius: 3,
-    borderWidth: 1,
-    padding: 2,
-  },
+  // An issue: a round numbered pin right where it is.
+  pin: { position: "absolute", width: 20, height: 20, borderRadius: 10, borderWidth: 1, borderColor: "#FFFFFF", alignItems: "center", justifyContent: "center" },
+  pinText: { fontSize: 8, fontWeight: 700, color: "#FFFFFF" },
+  roomName: { position: "absolute", fontSize: 9, fontWeight: 700, color: "#002255", textAlign: "center" },
   // A length (wall or dimension line) printed beside its line.
   siteMapLength: {
     position: "absolute",
@@ -160,6 +153,21 @@ function transformPanel(panel: ReportSiteMapPanel): ReportSiteMapPanel {
   };
 }
 
+const PIN = 20;
+
+// Where each issue's pin goes on the page. Pins that would cover each other are set
+// side by side, so every number stays readable.
+function placePins(arrows: ReportSiteMapPanel["arrows"], side: number) {
+  const placed: { left: number; top: number; label: string; color: string }[] = [];
+  for (const a of arrows) {
+    let x = a.endX * side;
+    const y = a.endY * side;
+    while (placed.some((p) => Math.hypot(p.left + PIN / 2 - x, p.top + PIN / 2 - y) < PIN)) x += PIN + 1;
+    placed.push({ left: x - PIN / 2, top: y - PIN / 2, label: a.label, color: SEVERITY_ARROW_COLOR[a.severity] ?? "#002255" });
+  }
+  return placed;
+}
+
 // Points of white space kept around the drawing, and the most it may be enlarged
 // (the drawing's original square shown no smaller than this share of the width).
 const MARGIN = 34;
@@ -172,7 +180,7 @@ function frameDrawing(panel: ReportSiteMapPanel, width: number, height: number):
   // An uploaded site plan is one picture: show the whole of it.
   if (panel.imagePath) return { side: Math.min(width, height), panel: { ...panel, view: undefined } };
   const side = Math.max(width, height);
-  const points = [...levelPoints(panel), ...panel.arrows.flatMap((a) => [{ x: a.startX, y: a.startY }, { x: a.endX, y: a.endY }])];
+  const points = [...levelPoints(panel), ...panel.arrows.map((a) => ({ x: a.endX, y: a.endY }))];
   if (!points.length) return { side, panel };
   const xs = points.map((p) => p.x);
   const ys = points.map((p) => p.y);
@@ -201,6 +209,27 @@ export function SiteMapDrawing({ panel: source, width, height }: { panel: Report
       return { ...t, text, pos: lengthTagPosition(t.x1, t.y1, t.x2, t.y2, text, side) };
     })
     .filter((t) => t.pos);
+  const pins = placePins(panel.arrows, side);
+  // What a room's name keeps clear of: symbols with their names, pins and labels.
+  const obstacles = [
+    ...panel.annotations
+      .filter((a) => a.symbol && !isRoom(a))
+      .map((a) => {
+        const b = shapeBox(a);
+        return b;
+      }),
+    // Shape and symbol names, which are often wider than the shape.
+    ...panel.annotations
+      .filter((a) => a.type === "rect" && a.label && !isRoom(a))
+      .map((a) => ({
+        x: Math.min(a.x1, a.x2 ?? a.x1) + captionOffset(a).dx + 0.005,
+        y: Math.min(a.y1, a.y2 ?? a.y1) + captionOffset(a).dy + 0.005,
+        w: (a.label!.length * 4.8 + 6) / side,
+        h: 12 / side,
+      })),
+    ...pins.map((p) => ({ x: p.left / side, y: p.top / side, w: PIN / side, h: PIN / side })),
+    ...panel.labels.map((l) => ({ x: l.x - 28 / side, y: l.y - 9 / side, w: 56 / side, h: 18 / side })),
+  ];
   return (
     <View style={{ width, height, position: "relative", overflow: "hidden", borderWidth: 1, borderColor: "#D9E3F0", backgroundColor: "#FFFFFF" }}>
       <View style={{ position: "absolute", left: (width - side) / 2, top: (height - side) / 2, width: side, height: side }}>
@@ -216,6 +245,11 @@ export function SiteMapDrawing({ panel: source, width, height }: { panel: Report
               ))}
             </>
           ) : null}
+          {/* Rooms are the floor of the plan: walls, stairs and pins sit on top. */}
+          {panel.annotations.filter(isRoom).map((a, i) => {
+            const b = shapeBox(a);
+            return <Rect key={`room-${i}`} x={b.x} y={b.y} width={b.w} height={b.h} fill="#DCE8F7" fillOpacity={0.55} stroke="#002255" strokeWidth={0.006} />;
+          })}
           {panel.lines.map((l, i) => (
             <Line key={`wall-${i}`} x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} stroke="#002255" strokeWidth={0.008} />
           ))}
@@ -235,17 +269,6 @@ export function SiteMapDrawing({ panel: source, width, height }: { panel: Report
                 {drawing.lines.map((l, j) => (
                   <Line key={`part-${j}`} x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} stroke={l.accent ? BRAND.blue : BRAND.navy} strokeWidth={l.heavy ? 0.005 : l.accent ? 0.004 : 0.002} />
                 ))}
-              </React.Fragment>
-            );
-          })}
-          {panel.arrows.map((a, i) => {
-            const start = { x: a.startX, y: a.startY };
-            const end = { x: a.endX, y: a.endY };
-            const color = SEVERITY_ARROW_COLOR[a.severity] ?? "#002255";
-            return (
-              <React.Fragment key={`arrow-${i}`}>
-                <Line x1={start.x} y1={start.y} x2={end.x} y2={end.y} stroke={color} strokeWidth={0.006} />
-                <Polygon points={arrowHeadPoints(start, end)} fill={color} />
               </React.Fragment>
             );
           })}
@@ -314,7 +337,7 @@ export function SiteMapDrawing({ panel: source, width, height }: { panel: Report
         ))}
         {/* The names given to shapes, in the shape's top-left corner like on screen. */}
         {panel.annotations
-          .filter((a) => a.type === "rect" && a.label)
+          .filter((a) => a.type === "rect" && a.label && !isRoom(a))
           .map((a, i) => (
             <Text
               key={`shape-caption-${i}`}
@@ -340,20 +363,22 @@ export function SiteMapDrawing({ panel: source, width, height }: { panel: Report
             {l.text}
           </Text>
         ))}
-        {panel.arrows.map((a, i) => (
-          <Text
-            key={`arrow-label-${i}`}
-            style={[
-              styles.siteMapLabel,
-              {
-                left: `${Math.min(Math.max(a.startX * 100 - 2, 1), 94)}%`,
-                top: `${Math.min(Math.max(a.startY * 100 - 2, 1), 95)}%`,
-                borderColor: SEVERITY_ARROW_COLOR[a.severity] ?? "#002255",
-              },
-            ]}
-          >
-            {a.label}
-          </Text>
+        {panel.annotations
+          .filter((a) => isRoom(a) && a.label)
+          .map((a, i) => {
+            const box = shapeBox(a);
+            const width = Math.max(40, Math.min(130, box.w * side - 4));
+            const spot = roomNameSpot(box, obstacles, { x: Math.min(width, a.label!.length * 5.2) / 2 / side, y: 7 / side });
+            return (
+              <Text key={`room-name-${i}`} style={[styles.roomName, { width, left: spot.x * side - width / 2, top: spot.y * side - 6 }]}>
+                {a.label}
+              </Text>
+            );
+          })}
+        {pins.map((p, i) => (
+          <View key={`pin-${i}`} style={[styles.pin, { left: p.left, top: p.top, backgroundColor: p.color }]}>
+            <Text style={styles.pinText}>{p.label}</Text>
+          </View>
         ))}
       </View>
     </View>

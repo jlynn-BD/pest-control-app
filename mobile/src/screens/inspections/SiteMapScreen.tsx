@@ -7,6 +7,11 @@ import {
   DOOR_REACH,
   seatDoor,
   severityForStatus,
+  isRoom,
+  ROOM_NAMES,
+  ROOM_SYMBOL,
+  roomNameAt,
+  roomWalls,
   DEFAULT_SITE_MAP_VIEW,
   fitView,
   formatFeet,
@@ -62,6 +67,20 @@ type Props = NativeStackScreenProps<InspectionsStackParamList, "SiteMap">;
 // detailed finding, sometimes the technician simply needs to visually
 // identify an area" (Tate). A small fixed palette rather than a full color
 // picker, since the point is speed, not precision.
+// Floors without rooms to name.
+const isOutdoorLevel = (name: string) => /exterior|outside|yard/i.test(name);
+
+// The map level that goes with each checklist area.
+const CATEGORY_LEVEL: Record<string, { pattern: RegExp; name: string }> = {
+  EXTERIOR: { pattern: /exterior|outside|yard/i, name: "Exterior" },
+  FIRST_FLOOR: { pattern: /1st|first|main|ground/i, name: "1st Floor" },
+  SECOND_FLOOR: { pattern: /2nd|second/i, name: "2nd Floor" },
+  THIRD_FLOOR: { pattern: /3rd|third/i, name: "3rd Floor" },
+  BASEMENT: { pattern: /basement|cellar/i, name: "Basement" },
+  ATTIC: { pattern: /attic/i, name: "Attic" },
+  CRAWLSPACE: { pattern: /crawl/i, name: "Crawlspace" },
+};
+
 // A drawing-tool button: outlined when idle, filled while that tool is in use.
 function ToolButton({ title, active, onPress }: { title: string; active: boolean; onPress: () => void }) {
   return (
@@ -274,6 +293,15 @@ export default function SiteMapScreen({ route, navigation }: Props) {
 
   const pendingIssue = inspectionId && fromChecklistResponseId ? getPendingIssue(inspectionId, fromChecklistResponseId) : null;
   const findings = detail?.findings ?? [];
+  const issueFloor = pendingIssue && !isPhotoMode ? issueLevel() : null;
+  const wantedLevel = issueFloor && !issueFloor.levelId && !isOutdoorLevel(issueFloor.name) ? issueFloor : null;
+  // The room an issue's X is in, on the level the issue was placed on (which is
+  // not necessarily the level being shown).
+  const roomOf = (id: string) => {
+    const f = findings.find((x) => x.id === id);
+    if (isPhotoMode || !f || f.floorPlanX == null || f.floorPlanY == null) return null;
+    return roomNameAt(levels.find((l) => l.id === f.siteMapLevel)?.annotations ?? [], { x: f.floorPlanX, y: f.floorPlanY });
+  };
   const allArrows: SiteMapArrow[] = findings
     .filter((f) => f.floorPlanX != null && f.floorPlanY != null && f.siteMapArrowStartX != null && f.siteMapArrowStartY != null)
     .map((f) => ({
@@ -295,19 +323,29 @@ export default function SiteMapScreen({ route, navigation }: Props) {
   const canUndo =
     undoStack.current.some((u) => u.levelId === selectedLevel?.id) ||
     (selectedLevel ? selectedLevel.lines.length + selectedLevel.annotations.length + selectedLevel.labels.length > 0 : false);
+  const roomCount = selectedLevel?.annotations.filter(isRoom).length ?? 0;
+  // An indoor floor with no rooms yet: the homeowner couldn't tell where anything is.
+  const needsRooms = Boolean(selectedLevel) && !isOutdoorLevel(selectedLevel!.name) && roomCount === 0;
   // The next step, in plain words, for someone who has not drawn on this map before.
   const drawCoach =
     isPhotoMode || editorOpen
       ? null
       : levels.length === 0
         ? "Start by adding a floor: tap + Add level and choose Exterior (the outside of the building), or the floor you are drawing."
-        : wallCount === 0
+        : needsRooms
+          ? wallCount === 0
+            ? "Draw the first room: drag from one corner to the opposite corner, then pick its name. Add Stairs from the symbols so the homeowner can find their way."
+            : "Name the rooms so the homeowner knows where each issue is: tap + Room and drag over each one. Add Stairs from the symbols."
+          : roomCount > 0
+            ? null
+          : wallCount === 0
           ? "Draw the first wall: tap the map where it starts, then tap where it ends (or press and drag). Its length shows beside it. Tap the next corner to keep going."
           : wallCount < 4
             ? "Keep tapping corners - each tap adds a wall. Tap the last corner again to stop. Tap a wall to see its length or change it."
             : null;
-  const annotationCount = selectedLevel?.annotations.length ?? 0;
+  const annotationCount = (selectedLevel?.annotations.length ?? 0) - roomCount;
   const selectedAnnotation = selectedLevel?.annotations.find((a) => a.id === selectedAnnotationId) ?? null;
+  const roomSelected = selectedAnnotation ? isRoom(selectedAnnotation) : false;
 
   // Every checklist step is open (they can be done in any order), so every
   // category is offered here (see ChecklistPanel's allowedCategories prop /
@@ -319,27 +357,24 @@ export default function SiteMapScreen({ route, navigation }: Props) {
   const checklistItemCount = wizardStatus ? wizardStatus.steps.reduce((sum, s) => sum + s.itemsTotal, 0) : 0;
   const checklistAnsweredCount = wizardStatus ? wizardStatus.steps.reduce((sum, s) => sum + s.itemsAnswered, 0) : 0;
 
-  // The floor that matches the checklist area the issue belongs to (Exterior,
-  // 1st Floor, Attic, ...), so the map opens on the right one.
-  function selectLevelForIssue() {
-    if (!inspectionId || !fromChecklistResponseId) return;
+  // The map level a checklist issue belongs on (Exterior, 1st Floor, Basement, ...).
+  function issueLevel(): { name: string; levelId: string | null } | null {
+    if (!inspectionId || !fromChecklistResponseId) return null;
     const d = getLocalInspectionDetail(inspectionId);
     const prop = d ? getCachedProperty(d.inspection.propertyId) : null;
-    if (!d || !prop || !d.inspection.templateId) return;
+    if (!d || !prop || !d.inspection.templateId) return null;
     const response = d.checklistResponses.find((r) => r.id === fromChecklistResponseId);
     const category = getCachedTemplateSections(d.inspection.templateId).find((s) => s.items.some((i) => i.id === response?.templateItemId))?.category;
-    const pattern: Record<string, RegExp> = {
-      EXTERIOR: /exterior|outside|yard/i,
-      FIRST_FLOOR: /1st|first|main|ground/i,
-      SECOND_FLOOR: /2nd|second/i,
-      THIRD_FLOOR: /3rd|third/i,
-      BASEMENT: /basement|cellar/i,
-      ATTIC: /attic/i,
-      CRAWLSPACE: /crawl/i,
-    };
-    const re = category ? pattern[category] : undefined;
-    const level = re ? parseSiteMapSketch(prop.siteMapSketchJson).levels.find((l) => re.test(l.name)) : undefined;
-    if (level) setSelectedLevelId(level.id);
+    const wanted = category ? CATEGORY_LEVEL[category] : undefined;
+    if (!wanted) return null;
+    const level = parseSiteMapSketch(prop.siteMapSketchJson).levels.find((l) => wanted.pattern.test(l.name));
+    return { name: wanted.name, levelId: level?.id ?? null };
+  }
+
+  // So the map opens on the right one.
+  function selectLevelForIssue() {
+    const levelId = issueLevel()?.levelId;
+    if (levelId) setSelectedLevelId(levelId);
   }
 
   // Tapping the map drops the issue right there - no "is this right?" step. It is
@@ -350,11 +385,18 @@ export default function SiteMapScreen({ route, navigation }: Props) {
     if (!pending || !inspectionId || placing) return;
     setPlacing(true);
     try {
-      // The label sits a little up and to the side of the X.
-      const flip = isPhotoMode && point.x > 0.9;
+      // The label sits a little up and to the side of the X - toward the middle of
+      // the room the X is in, so it doesn't read as belonging to the next one.
+      const room = isPhotoMode
+        ? undefined
+        : selectedLevel?.annotations.find((a) => isRoom(a) && a.x2 != null && a.y2 != null && point.x >= Math.min(a.x1, a.x2) && point.x <= Math.max(a.x1, a.x2) && point.y >= Math.min(a.y1, a.y2) && point.y <= Math.max(a.y1, a.y2));
+      const flip = isPhotoMode ? point.x > 0.9 : Boolean(room) && point.x > (room!.x1 + room!.x2!) / 2;
+      const down = Boolean(room) && point.y < (room!.y1 + room!.y2!) / 2;
+      const dx = flip ? -0.07 : 0.07;
+      const dy = down ? 0.07 : -0.07;
       const tail = {
-        x: isPhotoMode ? Math.min(0.98, Math.max(0.02, point.x + (flip ? -0.07 : 0.07))) : point.x + 0.07,
-        y: isPhotoMode ? Math.min(0.98, Math.max(0.02, point.y - 0.07)) : point.y - 0.07,
+        x: isPhotoMode ? Math.min(0.98, Math.max(0.02, point.x + dx)) : point.x + dx,
+        y: isPhotoMode ? Math.min(0.98, Math.max(0.02, point.y + dy)) : point.y + dy,
       };
       const finding = addLocalFinding(inspectionId, {
         areaLocation: checklistSummary?.prompt ?? "Checklist issue",
@@ -523,8 +565,9 @@ export default function SiteMapScreen({ route, navigation }: Props) {
     setAddingLevel(false);
     setNewLevelName("");
     setSelectedLevelId(newLevel.id);
-    // A floor with nothing on it yet: the next thing to do is draw a wall, so start there.
-    setMode("wall");
+    // A floor with nothing on it yet: the next thing to do is draw, so start there -
+    // rooms indoors, walls outside.
+    setMode(isOutdoorLevel(newLevel.name) ? "wall" : "room");
   }
 
   // Shared by every action that adds/edits/deletes a wall, label or shape:
@@ -633,10 +676,38 @@ export default function SiteMapScreen({ route, navigation }: Props) {
     else setLastAction({ kind: "annotation", id });
   }
 
+  // A room dragged out on the map; its name is picked next, from the card that opens.
+  async function handleRoomDrawn(start: Point, end: Point) {
+    // A slip of the finger, not a room.
+    if (Math.abs(end.x - start.x) < grid.cell * 1.5 || Math.abs(end.y - start.y) < grid.cell * 1.5) return;
+    const id = generateId();
+    const ok = await persistSelectedLevel((l) => ({
+      ...l,
+      annotations: [...l.annotations, { id, type: "rect", color: "#002255", symbol: ROOM_SYMBOL, x1: start.x, y1: start.y, x2: end.x, y2: end.y }],
+    }));
+    if (!ok) return;
+    selectShapeForNaming(id, "");
+    setNameAutoFocus(false);
+  }
+
+  function handleNameRoom(name: string) {
+    const id = selectedAnnotationId;
+    if (!id) return;
+    setShapeLabelText(name);
+    persistSelectedLevel((l) => ({ ...l, annotations: l.annotations.map((a) => (a.id === id ? { ...a, label: name } : a)) }));
+  }
+
+  function handleAddAnotherRoom() {
+    handleSaveShapeLabel();
+    setSelectedAnnotationId(null);
+    setShapeLabelText("");
+    setMode("room");
+  }
+
   // Where a symbol would go for a finger at `at` (0-1 within the map on screen).
   function symbolAt(id: SiteMapSymbolId, at: Point) {
     const point = { x: view.x + at.x / view.zoom, y: view.y + at.y / view.zoom };
-    return placeSymbol(id, point, view.zoom, selectedLevel?.lines ?? [], snap ? grid : null);
+    return placeSymbol(id, point, view.zoom, [...(selectedLevel?.lines ?? []), ...roomWalls(selectedLevel?.annotations ?? [])], snap ? grid : null);
   }
 
   // A ready-made symbol put on the map: drawn and named already, so there is nothing
@@ -770,7 +841,7 @@ export default function SiteMapScreen({ route, navigation }: Props) {
         const w = Math.abs(g.x2 - g.x1);
         const h = Math.abs(g.y2 - g.y1);
         const moved = Math.abs(w - Math.abs((a.x2 ?? a.x1) - a.x1)) < 1e-6 && Math.abs(h - Math.abs((a.y2 ?? a.y1) - a.y1)) < 1e-6;
-        const seat = moved ? seatDoor({ x: (g.x1 + g.x2) / 2, y: (g.y1 + g.y2) / 2 }, Math.max(w, h), Math.min(w, h), DOOR_REACH / view.zoom, l.lines) : null;
+        const seat = moved ? seatDoor({ x: (g.x1 + g.x2) / 2, y: (g.y1 + g.y2) / 2 }, Math.max(w, h), Math.min(w, h), DOOR_REACH / view.zoom, [...l.lines, ...roomWalls(l.annotations)]) : null;
         return seat ? { ...next, ...seat } : next;
       }),
     }));
@@ -1079,7 +1150,9 @@ export default function SiteMapScreen({ route, navigation }: Props) {
     if (editorOpen) return; // avoid silently dropping an in-progress finding edit
     setSelectedLevelId(levelId);
     // Same for an existing floor that is still empty.
-    setMode(!isPhotoMode && (levels.find((l) => l.id === levelId)?.lines.length ?? 1) === 0 ? "wall" : "view");
+    const next = levels.find((l) => l.id === levelId);
+    const empty = Boolean(next) && next!.lines.length === 0 && !next!.annotations.some(isRoom);
+    setMode(!isPhotoMode && empty ? (isOutdoorLevel(next!.name) ? "wall" : "room") : "view");
     setEditingLabel(null);
     setSelectedWallId(null);
     setSelectedAnnotationId(null);
@@ -1112,12 +1185,12 @@ export default function SiteMapScreen({ route, navigation }: Props) {
           {drawCoach ? <Text style={styles.checklistBannerPrompt}>{drawCoach}</Text> : null}
           {drawCoach ? null : (
             <Text style={styles.hint}>
-              Draw the walls of each level (or add a photo of the plan). When it matches the property, tap Continue at the bottom of this page - the checklist
-              and findings open then.
+              Draw each level (or add a photo of the plan): walls outside, named rooms and stairs inside. When it matches the property, tap Continue at the
+              bottom of this page - the checklist and findings open then.
             </Text>
           )}
         </Card>
-      ) : drawCoach && wallCount === 0 ? (
+      ) : drawCoach && (wallCount === 0 || needsRooms) ? (
         <Card style={styles.checklistBannerCard}>
           <Text style={styles.checklistBannerLabel}>How to draw</Text>
           <Text style={styles.checklistBannerPrompt}>{drawCoach}</Text>
@@ -1140,6 +1213,15 @@ export default function SiteMapScreen({ route, navigation }: Props) {
               Cancel
             </Text>
           </View>
+        </Card>
+      ) : null}
+      {wantedLevel ? (
+        <Card style={styles.checklistBannerCard}>
+          <Text style={styles.checklistBannerLabel}>No {wantedLevel.name} map yet</Text>
+          <Text style={styles.checklistBannerPrompt}>
+            This issue is {/Floor/.test(wantedLevel.name) ? "on" : "in"} the {wantedLevel.name}. Add that map and draw its rooms, so the report shows which room it is in.
+          </Text>
+          <PrimaryButton title={`+ Add ${wantedLevel.name} map`} onPress={() => handleAddLevel(wantedLevel.name)} />
         </Card>
       ) : null}
       {!isPhotoMode ? (
@@ -1256,6 +1338,7 @@ export default function SiteMapScreen({ route, navigation }: Props) {
         panOnDrag={!isPhotoMode && wideEnoughToDrag}
         onGridChange={handleGridChange}
         onMeasureDrawn={handleMeasureDrawn}
+        onRoomDrawn={handleRoomDrawn}
         onLabelChange={handleUpdateLabelPosition}
         onCaptionChange={handleUpdateCaption}
         selectedLabelId={editingLabel?.id ?? null}
@@ -1303,7 +1386,7 @@ export default function SiteMapScreen({ route, navigation }: Props) {
 
       {placedIssue ? (
         <Card style={styles.confirmCard}>
-          <Text style={styles.confirmTitle}>✓ Issue placed on the map</Text>
+          <Text style={styles.confirmTitle}>✓ Issue placed {roomOf(placedIssue.findingId) ? `in the ${roomOf(placedIssue.findingId)}` : "on the map"}</Text>
           <Text style={styles.hint}>Not quite right? Drag its X to the right spot, or take it back with Undo placing.</Text>
           <View style={styles.buttonRow}>
             <View style={styles.buttonHalf}>
@@ -1531,10 +1614,12 @@ export default function SiteMapScreen({ route, navigation }: Props) {
       {selectedAnnotationId ? (
         <Card style={styles.labelPromptCard}>
           <Text style={styles.editorTitle}>
-            {siteMapSymbol(selectedAnnotation?.symbol)?.name ?? (selectedAnnotation?.type === "measure" ? "Measurement" : "Shape")}
+            {roomSelected ? "Room" : siteMapSymbol(selectedAnnotation?.symbol)?.name ?? (selectedAnnotation?.type === "measure" ? "Measurement" : "Shape")}
           </Text>
           <Text style={styles.editHint}>
-            {selectedAnnotation?.symbol
+            {roomSelected
+              ? "Pick what this room is. Drag it to move it, or drag a corner dot to resize it."
+              : selectedAnnotation?.symbol
               ? "Drag it to move it, drag the dot to resize it, or turn it to face the right way."
               : selectedLevel?.annotations.find((a) => a.id === selectedAnnotationId)?.type === "x"
               ? "Drag the mark to move it."
@@ -1542,6 +1627,20 @@ export default function SiteMapScreen({ route, navigation }: Props) {
                 ? "Drag the line to move it, or drag a dot to measure something else."
                 : "Drag the shape to move it, or drag a dot to resize it."}
           </Text>
+          {roomSelected ? (
+            <View style={styles.levelRow}>
+              {ROOM_NAMES.map((name) => (
+                <Pressable
+                  key={name}
+                  onPress={() => handleNameRoom(name)}
+                  accessibilityRole="button"
+                  style={[styles.levelChip, selectedAnnotation?.label === name && styles.levelChipActive]}
+                >
+                  <Text style={[styles.levelChipText, selectedAnnotation?.label === name && styles.levelChipTextActive]}>{name}</Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
           {(() => {
             const m = selectedLevel?.annotations.find((a) => a.id === selectedAnnotationId);
             if (!m || m.type !== "measure") return null;
@@ -1581,10 +1680,10 @@ export default function SiteMapScreen({ route, navigation }: Props) {
             <View style={styles.shapeLabelRow}>
               <View style={styles.shapeLabelField}>
                 <Field
-                  label="Name (shown on the shape)"
+                  label={roomSelected ? "Or type a room name" : "Name (shown on the shape)"}
                   value={shapeLabelText}
                   onChangeText={setShapeLabelText}
-                  placeholder="e.g. Garage, Porch"
+                  placeholder={roomSelected ? "e.g. Sunroom" : "e.g. Garage, Porch"}
                   autoFocus={nameAutoFocus}
                   returnKeyType="done"
                   onSubmitEditing={handleSaveShapeLabel}
@@ -1596,7 +1695,13 @@ export default function SiteMapScreen({ route, navigation }: Props) {
               </Text>
             </View>
           ) : null}
-          {selectedAnnotation?.symbol ? (
+          {roomSelected ? (
+            <View style={styles.buttonRow}>
+              <View style={styles.buttonHalf}>
+                <PrimaryButton variant="cta" title="+ Add another room" onPress={handleAddAnotherRoom} />
+              </View>
+            </View>
+          ) : selectedAnnotation?.symbol ? (
             <View style={styles.buttonRow}>
               <View style={styles.buttonHalf}>
                 <PrimaryButton title="⟳ Turn" onPress={handleRotateSymbol} />
@@ -1653,22 +1758,23 @@ export default function SiteMapScreen({ route, navigation }: Props) {
       {canDraw && !editorOpen ? (
         <View style={styles.toolGrid}>
           <View style={styles.toolGridRow}>
+            {isPhotoMode ? null : <ToolButton title="+ Room" active={mode === "room"} onPress={() => toggleMode("room")} />}
             <ToolButton title="+ Wall" active={mode === "wall"} onPress={() => toggleMode("wall")} />
             <ToolButton title="+ Label" active={mode === "label"} onPress={() => toggleMode("label")} />
             {ANNOTATION_TYPES.filter((t) => t.type === "x").map(({ type, label }) => (
               <ToolButton key={type} title={label} active={mode === "annotate" && annotationType === type} onPress={() => toggleAnnotationType(type)} />
             ))}
+          </View>
+          <View style={styles.toolGridRow}>
             {ANNOTATION_TYPES.filter((t) => t.type === "arrow").map(({ type, label }) => (
               <ToolButton key={type} title={label} active={mode === "annotate" && annotationType === type} onPress={() => toggleAnnotationType(type)} />
             ))}
-          </View>
-          <View style={styles.toolGridRow}>
             {ANNOTATION_TYPES.filter((t) => t.type === "rect").map(({ type, label }) => (
               <ToolButton key={type} title={label} active={mode === "annotate" && annotationType === type} onPress={() => toggleAnnotationType(type)} />
             ))}
             {isPhotoMode ? null : (
               <>
-                <ToolButton title="📏 Measure" active={mode === "measure"} onPress={() => toggleMode("measure")} />
+                <ToolButton title="Measure" active={mode === "measure"} onPress={() => toggleMode("measure")} />
                 <ToolButton title="▦ Grid" active={mode === "grid"} onPress={toggleGridMode} />
               </>
             )}
@@ -1692,7 +1798,7 @@ export default function SiteMapScreen({ route, navigation }: Props) {
       {error ? <Text style={styles.error}>{error}</Text> : null}
 
       <Text style={styles.hint}>
-        {visibleArrows.length} marker(s) · {wallCount} wall segment(s) · {annotationCount} annotation(s)
+        {visibleArrows.length} marker(s) · {roomCount} room(s) · {wallCount} wall segment(s) · {annotationCount} annotation(s)
         {isPhotoMode ? "" : selectedLevel ? ` on ${selectedLevel.name}` : ""}
         {(wallCount > 0 || annotationCount > 0) && mode === "view" && !editorOpen ? " · tap one to edit it" : ""}
       </Text>
@@ -1738,6 +1844,7 @@ export default function SiteMapScreen({ route, navigation }: Props) {
           {visibleArrows.map((a) => (
             <Pressable key={a.id} onPress={() => setEditingFindingId(a.id)} style={styles.findingsListRow}>
               <Text style={styles.findingsListRowTitle} numberOfLines={1}>
+                {roomOf(a.id) ? `${roomOf(a.id)} · ` : ""}
                 {a.label}
               </Text>
               <Badge label={a.severity} tone={a.severity === "CRITICAL" || a.severity === "HIGH" ? "danger" : "warning"} />

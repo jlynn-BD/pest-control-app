@@ -112,6 +112,8 @@ export interface ReportSiteMapArrow {
   endY: number;
   label: string;
   severity: string;
+  // The room the issue is in, when the floor plan has rooms.
+  room?: string | null;
 }
 
 export interface ReportSiteMapLine {
@@ -173,6 +175,7 @@ export interface ReportFinding {
   ref: string;
   areaLocation: string;
   locationDetail: string | null;
+  room?: string | null;
   severity: string;
   description: string | null;
   photoPaths: ReportImage[];
@@ -408,6 +411,7 @@ export function InspectionReportDocument({ data }: { data: ReportData }) {
                 <View style={styles.cardHeaderRow}>
                   <Text style={styles.cardTitle}>
                     {f.ref} · {f.areaLocation}
+                    {f.room ? ` — ${f.room}` : ""}
                     {f.locationDetail ? ` — ${f.locationDetail}` : ""}
                   </Text>
                   <Text style={severityStyle(f.severity)}>{severityOf(f.severity).label.toUpperCase()}</Text>
