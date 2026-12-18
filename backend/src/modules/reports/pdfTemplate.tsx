@@ -8,7 +8,7 @@ import { Document, Image, Link, Page, StyleSheet, Text, View } from "@react-pdf/
 import React from "react";
 import { CHECKLIST_CATEGORY_LABEL, isFlaggedStatus } from "@pest-app/shared";
 import { BRAND, registerBrandFonts } from "../../lib/pdfBrand";
-import { CustomerInfoPage, InspectionReportPages } from "./reportForms";
+import { CustomerInfoPage, InspectionReportPages, MapLegendPage } from "./reportForms";
 import { CoverPage, SummaryPage, WelcomePage } from "./reportIntro";
 import { PageFrame, frameStyles } from "./reportFrame";
 import { NO_DETAILS, seeAlso } from "./reportWording";
@@ -332,6 +332,7 @@ export function InspectionReportDocument({ data }: { data: ReportData }) {
       <WelcomePage data={data} />
       <CustomerInfoPage data={data} />
       <SummaryPage data={data} />
+      <MapLegendPage data={data} />
       <InspectionReportPages data={data} />
       <Page size="LETTER" style={frameStyles.page}>
         <PageFrame data={data} />

@@ -1,9 +1,9 @@
 // @ts-nocheck -- same duplicate @types/react clash as pdfTemplate.tsx (see there).
-// The two form-style pages: Customer Information, and the Inspection Report (the
-// customer's details and the site map together, one page per mapped level).
-import { Page, StyleSheet, Text, View } from "@react-pdf/renderer";
+// The form-style pages: Customer Information, the Map Legend, and the Inspection
+// Report (the customer's details and the site map together, one page per mapped level).
+import { Line as SvgLine, Page, Polygon, Rect, StyleSheet, Svg, Text, View } from "@react-pdf/renderer";
 import React from "react";
-import { resolveGrid } from "@pest-app/shared";
+import { resolveGrid, SITE_MAP_SYMBOLS, symbolDrawing } from "@pest-app/shared";
 import { BRAND } from "../../lib/pdfBrand";
 import type { ReportData, ReportSiteMapPanel } from "./pdfTemplate";
 import { PageFrame, frameStyles } from "./reportFrame";
@@ -43,6 +43,11 @@ const s = StyleSheet.create({
   stripValue: { fontSize: 10, fontWeight: 700, backgroundColor: "#F3F7FC", borderRadius: 3, paddingVertical: 3, paddingHorizontal: 12 },
   empty: { height: 120, borderWidth: 1, borderColor: "#D9E3F0", borderRadius: 4, alignItems: "center", justifyContent: "center" },
   emptyText: { fontSize: 10, color: BRAND.textMuted },
+  legendBox: { backgroundColor: "#F3F7FC", borderRadius: 4, padding: 16, minHeight: 570 },
+  legendGrid: { flexDirection: "row", flexWrap: "wrap", marginBottom: 14 },
+  legendEntry: { width: "33.3%", flexDirection: "row", alignItems: "center", marginBottom: 18, paddingRight: 8 },
+  legendIcon: { width: 44, height: 44, backgroundColor: "#FFFFFF", borderRadius: 4, borderWidth: 1, borderColor: "#D9E3F0", marginRight: 10 },
+  legendName: { flex: 1, fontSize: 11, fontWeight: 700 },
   important: { marginTop: 8, fontSize: 7.5, lineHeight: 1.45, color: BRAND.textMuted },
   importantWord: { fontWeight: 700, color: "#B03024" },
 });
@@ -98,6 +103,91 @@ export function CustomerInfoPage({ data }: { data: ReportData }) {
             <Box label="Billing Address" value="Same as service address" />
           </View>
         )}
+      </View>
+    </Page>
+  );
+}
+
+// The icons are drawn in a 42-unit square.
+function SymbolIcon({ id, width, height }: { id: string; width: number; height: number }) {
+  const scale = 32 / Math.max(width, height);
+  const w = width * scale;
+  const h = height * scale;
+  const drawing = symbolDrawing(id, 0, { x: (42 - w) / 2, y: (42 - h) / 2, w, h })!;
+  return (
+    <Svg width={42} height={42} viewBox="0 0 42 42">
+      {drawing.masks.map((m, i) => (
+        <Rect key={`m${i}`} x={m.x} y={m.y} width={m.w} height={m.h} fill="#FFFFFF" />
+      ))}
+      {drawing.lines.map((l, i) => (
+        <SvgLine key={i} x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} stroke={l.accent ? BRAND.blue : BRAND.navy} strokeWidth={l.heavy ? 1.8 : l.accent ? 1.3 : 0.9} />
+      ))}
+    </Svg>
+  );
+}
+
+// An issue mark as it appears on the map: a line with its arrow head.
+function ArrowIcon({ color }: { color: string }) {
+  return (
+    <Svg width={42} height={42} viewBox="0 0 42 42">
+      <SvgLine x1={31} y1={11} x2={15} y2={27} stroke={color} strokeWidth={3} />
+      <Polygon points="10,32 13,21 21,29" fill={color} />
+    </Svg>
+  );
+}
+
+const WallIcon = () => (
+  <Svg width={42} height={42} viewBox="0 0 42 42">
+    <SvgLine x1={6} y1={21} x2={36} y2={21} stroke={BRAND.navy} strokeWidth={4} />
+  </Svg>
+);
+
+const CrossIcon = () => (
+  <Svg width={42} height={42} viewBox="0 0 42 42">
+    <SvgLine x1={13} y1={13} x2={29} y2={29} stroke="#C0392B" strokeWidth={3} />
+    <SvgLine x1={13} y1={29} x2={29} y2={13} stroke="#C0392B" strokeWidth={3} />
+  </Svg>
+);
+
+function LegendEntry({ name, children }: { name: string; children: React.ReactNode }) {
+  return (
+    <View style={s.legendEntry} wrap={false}>
+      <View style={s.legendIcon}>{children}</View>
+      <Text style={s.legendName}>{name}</Text>
+    </View>
+  );
+}
+
+export function MapLegendPage({ data }: { data: ReportData }) {
+  return (
+    <Page size="LETTER" style={frameStyles.page}>
+      <PageFrame data={data} />
+      <Text style={s.h1}>Map Legend</Text>
+      <View style={s.accent} />
+      <View style={s.legendBox}>
+        <Text style={s.subhead}>Property features</Text>
+        <View style={s.legendGrid}>
+          {SITE_MAP_SYMBOLS.map((symbol) => (
+            <LegendEntry key={symbol.id} name={symbol.name}>
+              <SymbolIcon id={symbol.id} width={symbol.width} height={symbol.height} />
+            </LegendEntry>
+          ))}
+        </View>
+        <Text style={s.subhead}>Inspection marks</Text>
+        <View style={s.legendGrid}>
+          <LegendEntry name="Needs Attention">
+            <ArrowIcon color="#C0392B" />
+          </LegendEntry>
+          <LegendEntry name="Medium">
+            <ArrowIcon color="#A85400" />
+          </LegendEntry>
+          <LegendEntry name="Marked Spot">
+            <CrossIcon />
+          </LegendEntry>
+          <LegendEntry name="Wall">
+            <WallIcon />
+          </LegendEntry>
+        </View>
       </View>
     </Page>
   );
