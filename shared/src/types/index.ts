@@ -318,6 +318,8 @@ export interface Report extends BaseEntity {
   generatedByUserId: string;
   followUpDate?: string | null;
   version: number;
+  // What the PDF is called, e.g. "Inspection Report – Smith – 2026.pdf".
+  fileName?: string;
   // When the signed report was last emailed to the customer, and where.
   customerEmailedAt?: string | null;
   customerEmailedTo?: string | null;

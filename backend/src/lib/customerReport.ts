@@ -3,6 +3,8 @@ import { prisma } from "./prisma";
 import { EMAIL_HEADLINE_FONT, brandedEmail, emailAvailable, sendEmail } from "./email";
 import { logActivity } from "./audit";
 import { generateReportFor } from "../modules/reports/generate";
+import { reportYear } from "../modules/reports/reportTheme";
+import { reportTitle } from "@pest-app/shared";
 import { storage } from "./storage";
 
 // Emails the customer their signed inspection report as soon as the job is
@@ -98,7 +100,6 @@ async function deliver(req: Request, inspectionId: string, to: string, generated
     include: { customer: true, property: true, technician: true },
   });
   const address = `${inspection.property.addressLine1}, ${inspection.property.city}, ${inspection.property.state} ${inspection.property.postalCode}`;
-  const stamp = (inspection.completedAt ?? new Date()).toISOString().slice(0, 10);
   const tech = `${inspection.technician.firstName} ${inspection.technician.lastName}`;
   const attach = buffer.length <= MAX_ATTACHMENT_BYTES;
   const name = firstName(inspection.customer.name);
@@ -126,7 +127,7 @@ async function deliver(req: Request, inspectionId: string, to: string, generated
     `Your Blue Duck Pest Control inspection report - ${inspection.property.addressLine1}`,
     text,
     html,
-    attach ? [{ filename: `Blue-Duck-Inspection-Report-${stamp}.pdf`, content: buffer }] : undefined
+    attach ? [{ filename: `${reportTitle(inspection.customer, reportYear(inspection))}.pdf`, content: buffer }] : undefined
   );
 
   await logActivity(req, {
@@ -258,7 +259,6 @@ export async function maybeEmailReportToCompany(req: Request, inspectionId: stri
     const address = `${inspection.property.addressLine1}, ${inspection.property.city}, ${inspection.property.state} ${inspection.property.postalCode}`;
     const tech = `${inspection.technician.firstName} ${inspection.technician.lastName}`;
     const attach = buffer.length <= MAX_ATTACHMENT_BYTES;
-    const stamp = (inspection.completedAt ?? new Date()).toISOString().slice(0, 10);
     const bySeverity = ["HIGH", "MEDIUM", "LOW"].map((sev) => [sev, inspection.findings.filter((f) => f.severity === sev).length] as const).filter(([, n]) => n > 0);
     const findingsText = inspection.findings.length === 0 ? "none" : `${inspection.findings.length} (${bySeverity.map(([s, n]) => `${n} ${s.toLowerCase()}`).join(", ")})`;
     const notAccessible = inspection.sectionSkips.filter((k) => k.kind === "NOT_ACCESSIBLE").length;
@@ -297,7 +297,7 @@ export async function maybeEmailReportToCompany(req: Request, inspectionId: stri
       `Inspection completed - ${inspection.property.addressLine1} - ${tech}`,
       text,
       html,
-      attach ? [{ filename: `Blue-Duck-Inspection-Report-${stamp}.pdf`, content: buffer }] : undefined
+      attach ? [{ filename: `${reportTitle(inspection.customer, reportYear(inspection))}.pdf`, content: buffer }] : undefined
     );
     await logActivity(req, {
       action: "report.copied",

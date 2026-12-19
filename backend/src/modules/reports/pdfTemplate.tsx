@@ -227,6 +227,8 @@ export interface ReportAddress {
 
 export interface ReportData {
   inspectionId: string;
+  // Shown by PDF viewers; the same as the file name.
+  title: string;
   customerName: string;
   customerEmail: string | null;
   customerPhone: string | null;
@@ -331,7 +333,7 @@ function ChecklistItemRow({ item }: { item: ReportChecklistItem }) {
 
 export function InspectionReportDocument({ data }: { data: ReportData }) {
   return (
-    <Document>
+    <Document title={data.title}>
       <CoverPage data={data} />
       <WelcomePage data={data} />
       <CustomerInfoPage data={data} />

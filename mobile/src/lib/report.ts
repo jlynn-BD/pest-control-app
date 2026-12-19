@@ -42,8 +42,9 @@ async function downloadAndSharePdf(url: string, filename: string): Promise<void>
   }
 }
 
-export function downloadAndShareReport(reportId: string, inspectionId: string): Promise<void> {
-  return downloadAndSharePdf(`${API_BASE_URL}/api/reports/${reportId}/download`, `inspection-report-${inspectionId}.pdf`);
+// fileName comes from the server, which names the emailed copies the same way.
+export function downloadAndShareReport(reportId: string, fileName = "Inspection Report.pdf"): Promise<void> {
+  return downloadAndSharePdf(`${API_BASE_URL}/api/reports/${reportId}/download`, fileName);
 }
 
 export function downloadAndShareEstimate(estimateId: string): Promise<void> {

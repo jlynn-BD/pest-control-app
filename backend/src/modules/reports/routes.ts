@@ -4,11 +4,18 @@ import { requireAuth } from "../../middleware/auth";
 import { prisma } from "../../lib/prisma";
 import { storage } from "../../lib/storage";
 import { generateReportFor } from "./generate";
+import { reportYear } from "./reportTheme";
+import { reportTitle } from "@pest-app/shared";
 import { maybeEmailReportToCompany, maybeEmailReportToCustomer, sentAt } from "../../lib/customerReport";
 import { maskEmail } from "../../lib/email";
 
 export const reportsRouter = Router();
 reportsRouter.use(requireAuth);
+
+async function reportPdfName(inspectionId: string): Promise<string> {
+  const inspection = await prisma.inspection.findUniqueOrThrow({ where: { id: inspectionId }, include: { customer: true } });
+  return `${reportTitle(inspection.customer, reportYear(inspection))}.pdf`;
+}
 
 reportsRouter.post(
   "/inspections/:id/report/generate",
@@ -65,7 +72,7 @@ reportsRouter.get(
     if (!report) throw new HttpError(404, "No report generated for this inspection yet");
     const sent = await prisma.inspection.findUnique({ where: { id: req.params.id }, select: { reportEmailedAt: true, reportEmailedTo: true, companyCopiedAt: true, companyCopiedTo: true } });
     const customerDone = sentAt(sent?.reportEmailedAt, sent?.reportEmailedTo);
-    res.json({ ...report, customerEmailedAt: customerDone, customerEmailedTo: customerDone ? sent?.reportEmailedTo ?? null : null, companyCopiedAt: sentAt(sent?.companyCopiedAt, sent?.companyCopiedTo) });
+    res.json({ ...report, fileName: await reportPdfName(req.params.id), customerEmailedAt: customerDone, customerEmailedTo: customerDone ? sent?.reportEmailedTo ?? null : null, companyCopiedAt: sentAt(sent?.companyCopiedAt, sent?.companyCopiedTo) });
   })
 );
 
@@ -78,7 +85,11 @@ reportsRouter.get(
     const file = await storage.read(key);
     if (!file) throw new HttpError(404, "Report file not found - regenerate the report");
     res.setHeader("Content-Type", "application/pdf");
-    res.setHeader("Content-Disposition", `inline; filename="inspection-report-${report.inspectionId}.pdf"`);
+    // The plain form is for clients that can't read the UTF-8 one.
+    const name = await reportPdfName(report.inspectionId);
+    const ascii = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\u2013/g, "-").replace(/[^\x20-\x7e]/g, "_");
+    const utf8 = encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+    res.setHeader("Content-Disposition", `inline; filename="${ascii}"; filename*=UTF-8''${utf8}`);
     res.send(file.data);
   })
 );

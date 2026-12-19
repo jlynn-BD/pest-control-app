@@ -24,6 +24,10 @@ export const longDate = (iso: string | null | undefined) => format(iso, { month:
 export const dateTime = (iso: string | null | undefined) =>
   format(iso, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
 // Dates picked from a calendar (follow-up, deadline) have no time of day to convert.
+// The year on the company's calendar, so a New Year's Eve inspection isn't filed under the next one.
+export const reportYear = (inspection: { completedAt?: Date | null; startedAt?: Date | null; scheduledAt?: Date | null; createdAt: Date }) =>
+  Number(new Intl.DateTimeFormat("en-US", { timeZone: timeZone(), year: "numeric" }).format(inspection.completedAt ?? inspection.startedAt ?? inspection.scheduledAt ?? inspection.createdAt));
+
 export const calendarDate = (iso: string) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "long", day: "numeric", year: "numeric" }).format(new Date(iso));
 
 export const reportNumber = (inspectionId: string) => `BD-${inspectionId.replace(/-/g, "").slice(0, 8).toUpperCase()}`;

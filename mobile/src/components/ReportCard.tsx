@@ -60,10 +60,10 @@ export function ReportCard({ inspectionId, readOnly = false }: { inspectionId: s
     },
   });
 
-  async function handleShare(reportId: string) {
+  async function handleShare(reportId: string, fileName?: string) {
     setSharing(true);
     try {
-      await downloadAndShareReport(reportId, inspectionId);
+      await downloadAndShareReport(reportId, fileName);
     } catch (err) {
       setReportError(err instanceof Error ? err.message : "Failed to share report");
     } finally {
@@ -86,7 +86,7 @@ export function ReportCard({ inspectionId, readOnly = false }: { inspectionId: s
               </View>
             )}
             <View style={styles.buttonHalf}>
-              <PrimaryButton title="Share PDF" onPress={() => handleShare(report.id)} loading={sharing} variant="cta" />
+              <PrimaryButton title="Share PDF" onPress={() => handleShare(report.id, report.fileName)} loading={sharing} variant="cta" />
             </View>
           </View>
           {readOnly ? null : <Text style={styles.meta}>

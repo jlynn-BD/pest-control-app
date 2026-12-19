@@ -1,13 +1,13 @@
 import { renderToBuffer } from "@react-pdf/renderer";
 import sharp from "sharp";
 import React from "react";
-import { CHECKLIST_CATEGORY_DISPLAY_ORDER, CHECKLIST_CATEGORY_LABEL, carriedIssueItemIds, fitView, parseCarriedIssues, getSiteMapLevelRank, levelPoints, roomNameAt, parseRawSketch, resolveGrid, visibleSketch, isFlaggedStatus, STATUS_PRIORITY } from "@pest-app/shared";
+import { CHECKLIST_CATEGORY_DISPLAY_ORDER, CHECKLIST_CATEGORY_LABEL, carriedIssueItemIds, fitView, parseCarriedIssues, getSiteMapLevelRank, levelPoints, roomNameAt, parseRawSketch, resolveGrid, visibleSketch, isFlaggedStatus, STATUS_PRIORITY, reportTitle } from "@pest-app/shared";
 import { generateId } from "../../lib/id";
 import { prisma } from "../../lib/prisma";
 import { storage } from "../../lib/storage";
 import { HttpError } from "../../middleware/error-handler";
 import { areaLetter, categoryOfLevel, issueTitle, topicTitle } from "./reportWording";
-import { severityOf } from "./reportTheme";
+import { reportYear, severityOf } from "./reportTheme";
 import { InspectionReportDocument, ReportData, ReportImage, ReportSiteMapAnnotation, ReportSiteMapLabel, ReportSiteMapLine } from "./pdfTemplate";
 
 const MEDIA_PREFIX = "/api/media/file/";
@@ -266,6 +266,7 @@ export async function buildReportData(inspectionId: string): Promise<ReportData>
 
   const report: ReportData = {
     inspectionId: inspection.id,
+    title: reportTitle(inspection.customer, reportYear(inspection)),
     customerName: inspection.customer.name,
     customerEmail: inspection.customer.email,
     customerPhone: inspection.customer.phone,
